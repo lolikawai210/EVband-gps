@@ -18,14 +18,17 @@ export function createDemoSimulator(onTick) {
   let timer = null;
   let step = 0;
 
-  function start() {
+  function start({ resume = false } = {}) {
     stop();
-    step = 0;
+    if (!resume) step = 0;
     timer = setInterval(() => {
-      const totalSteps = 220;
-      const t = step % totalSteps;
+      // Ride up the pass and back down again (no teleport at the end of the route)
+      const totalSteps = 460;
+      const t = step;
+      const lap = step % (totalSteps * 2);
+      const along = lap < totalSteps ? lap : totalSteps * 2 - lap;
       const segCount = DEMO_WAYPOINTS.length - 1;
-      const progress = (t / totalSteps) * segCount;
+      const progress = (along / totalSteps) * segCount;
       const idx = Math.min(segCount - 1, Math.floor(progress));
       const frac = progress - idx;
 

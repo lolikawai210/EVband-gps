@@ -8,5 +8,6 @@ public class MainActivity extends BridgeActivity {
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(LanRelayPlugin.class);
         super.onCreate(savedInstanceState);
+        EdgeToEdgeShell.attach(this, getBridge().getWebView());
     }
 }

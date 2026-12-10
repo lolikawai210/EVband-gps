@@ -194,6 +194,8 @@ export function createIntercomManager({
         break;
       }
       case 'voice': {
+        // Already heard live over WebRTC
+        if (msg.payload?.skip?.includes(clientId)) break;
         playVoiceBurst(msg.name, msg.payload);
         break;
       }
@@ -215,6 +217,7 @@ export function createIntercomManager({
         lastSeen: Date.now(),
         pc: null,
         audioEl: null,
+        iceQueue: [],
         rtcState: 'new'
       };
       peers.set(id, peer);
@@ -263,7 +266,14 @@ export function createIntercomManager({
     };
 
     pc.onconnectionstatechange = () => {
+      if (peer.pc !== pc) return;
       peer.rtcState = pc.connectionState;
+      if (pc.connectionState === 'failed') {
+        // Drop it so the next hello heartbeat can negotiate again
+        pc.close();
+        peer.pc = null;
+        peer.iceQueue = [];
+      }
       emitPeers();
     };
 
@@ -291,20 +301,41 @@ export function createIntercomManager({
     return pc;
   }
 
+  // Candidates often arrive before the remote description; they wait in iceQueue
+  async function flushIce(peer) {
+    const queued = peer.iceQueue;
+    peer.iceQueue = [];
+    for (const c of queued) {
+      await peer.pc?.addIceCandidate(new RTCIceCandidate(c)).catch(() => {});
+    }
+  }
+
   async function handleRtcSignal(peer, sig) {
     if (!sig || (sig.to && sig.to !== clientId)) return;
     try {
       if (sig.type === 'offer') {
+        if (peer.pc) {
+          // The other side restarted the call: start clean
+          peer.pc.close();
+          peer.pc = null;
+        }
+        peer.iceQueue = [];
         const pc = await setupPeerConnection(peer, false);
         if (!pc) return;
         await pc.setRemoteDescription(new RTCSessionDescription(sig.sdp));
+        await flushIce(peer);
         const answer = await pc.createAnswer();
         await pc.setLocalDescription(answer);
         sendPacket('rtc', { to: peer.id, type: 'answer', sdp: pc.localDescription });
       } else if (sig.type === 'answer' && peer.pc) {
         await peer.pc.setRemoteDescription(new RTCSessionDescription(sig.sdp));
-      } else if (sig.type === 'ice' && peer.pc && sig.candidate) {
-        await peer.pc.addIceCandidate(new RTCIceCandidate(sig.candidate));
+        await flushIce(peer);
+      } else if (sig.type === 'ice' && sig.candidate) {
+        if (peer.pc && peer.pc.remoteDescription) {
+          await peer.pc.addIceCandidate(new RTCIceCandidate(sig.candidate));
+        } else {
+          peer.iceQueue.push(sig.candidate);
+        }
       }
     } catch {
       // Ignore transient signaling races
@@ -358,31 +389,36 @@ export function createIntercomManager({
     if (mode === 'primary') {
       const url = (brokerUrl || DEFAULT_MQTT_BROKER).trim();
       onStatusChange({ state: 'connecting', label: 'Đang kết nối 4G...', mode });
-      mqttClient = mqtt.connect(url, {
+      const client = mqtt.connect(url, {
         clientId,
         clean: true,
         reconnectPeriod: 3000,
         connectTimeout: 8000
       });
 
-      mqttClient.on('connect', () => {
+      mqttClient = client;
+
+      // Handlers ignore events from a client that was already replaced
+      client.on('connect', () => {
+        if (mqttClient !== client) return;
         connected = true;
-        mqttClient.subscribe(`evband/v1/${roomCode}/#`);
+        client.subscribe(`evband/v1/${roomCode}/#`);
         onStatusChange({ state: 'connected', label: `Online 4G • Phòng ${roomCode}`, mode });
         sendPacket('hello', { name: nickname });
         log(`Đã vào phòng 4G "${roomCode}"`);
       });
 
-      mqttClient.on('message', (_topic, payloadBuf) => {
-        handleEnvelope(payloadBuf.toString());
+      client.on('message', (_topic, payloadBuf) => {
+        if (mqttClient === client) handleEnvelope(payloadBuf.toString());
       });
 
-      mqttClient.on('error', (err) => {
+      client.on('error', (err) => {
+        if (mqttClient !== client) return;
         log(`Lỗi kết nối 4G: ${err?.message || 'Không rõ'}`);
       });
 
-      mqttClient.on('close', () => {
-        if (connected) {
+      client.on('close', () => {
+        if (mqttClient === client && connected) {
           onStatusChange({ state: 'reconnecting', label: 'Đang nối lại 4G...', mode });
         }
       });
@@ -395,24 +431,37 @@ export function createIntercomManager({
           : `ws://${rawHost}:8765`;
 
       onStatusChange({ state: 'connecting', label: `Đang nối LAN ${wsUrl}...`, mode });
-      lanSocket = new WebSocket(wsUrl);
+      let socket;
+      try {
+        socket = new WebSocket(wsUrl);
+      } catch {
+        log(`Địa chỉ LAN không hợp lệ: ${rawHost}`);
+        onStatusChange({ state: 'offline', label: 'Chưa kết nối đàm', mode });
+        return;
+      }
+      lanSocket = socket;
 
-      lanSocket.onopen = () => {
+      socket.onopen = () => {
+        if (lanSocket !== socket) return;
         connected = true;
         onStatusChange({ state: 'connected', label: `LAN Offline • ${rawHost}`, mode });
         sendPacket('hello', { name: nickname });
         log(`Đã nối đàm LAN (${wsUrl}) - Tốn 0 MB 4G`);
       };
 
-      lanSocket.onmessage = (e) => {
+      socket.onmessage = (e) => {
+        if (lanSocket !== socket) return;
         handleEnvelope(e.data);
       };
 
-      lanSocket.onerror = () => {
+      socket.onerror = () => {
+        if (lanSocket !== socket) return;
         log(`Không nối được LAN ${wsUrl}. Kiểm tra Wi-Fi Hotspot và IP Máy Trạm.`);
       };
 
-      lanSocket.onclose = () => {
+      socket.onclose = () => {
+        if (lanSocket !== socket) return;
+        lanSocket = null;
         connected = false;
         onStatusChange({ state: 'offline', label: 'Đã ngắt đàm LAN', mode });
       };
@@ -454,7 +503,7 @@ export function createIntercomManager({
     }
     if (mqttClient) {
       try {
-        mqttClient.end(true);
+        mqttClient.end(); // graceful, so the "bye" packet still goes out
       } catch {}
       mqttClient = null;
     }
@@ -464,6 +513,19 @@ export function createIntercomManager({
       } catch {}
       lanSocket = null;
     }
+
+    if (mediaRecorder && mediaRecorder.state !== 'inactive') {
+      try {
+        mediaRecorder.stop();
+      } catch {}
+    }
+    mediaRecorder = null;
+    if (localStream) {
+      // Release the microphone when not in a room
+      localStream.getTracks().forEach((t) => t.stop());
+      localStream = null;
+    }
+    if (onSpeakingChange) onSpeakingChange(null);
 
     for (const id of Array.from(peers.keys())) {
       removePeer(id);
@@ -479,6 +541,8 @@ export function createIntercomManager({
 
     try {
       const stream = await ensureMicStream();
+      // Button was released while waiting for the mic: never leave it open
+      if (!isTransmitting) return;
       const hasRtcPeer = Array.from(peers.values()).some((p) => p.rtcState === 'connected');
 
       // Enable real-time WebRTC mic track for connected peers
@@ -530,7 +594,10 @@ export function createIntercomManager({
         const buf = await blob.arrayBuffer();
         sendPacket('voice', {
           mime: blob.type,
-          data: arrayBufferToBase64(buf)
+          data: arrayBufferToBase64(buf),
+          skip: Array.from(peers.values())
+            .filter((p) => p.rtcState === 'connected')
+            .map((p) => p.id)
         });
       };
       try {

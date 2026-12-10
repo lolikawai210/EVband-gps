@@ -15,6 +15,7 @@ import { createDemoSimulator } from './demoRide.js';
 import { createIntercomManager } from './intercom.js';
 import { openTripSummary, exportTripAsPng, exportTripAsGpx } from './tripSummary.js';
 import { initGearShop } from './gearShop.js';
+import { esc, toast } from './ui.js';
 
 const STORAGE_KEY = 'motoband_rides_v1';
 const PTT_PREFS_KEY = 'motoband_ptt_prefs_v1';
@@ -23,11 +24,12 @@ const APP_SETTINGS_KEY = 'evband_settings_v1';
 const TILE_LAYERS = {
   street: {
     name: 'Đường phố',
-    url: 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png'
+    url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}'
   },
   dark: {
     name: 'Nền tối',
-    url: 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png'
+    maxNativeZoom: 16,
+    url: 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}'
   },
   satellite: {
     name: 'Vệ tinh',
@@ -40,84 +42,62 @@ const TILE_LAYERS = {
 };
 const MAP_STYLE_ORDER = ['street', 'dark', 'satellite', 'osm'];
 
+const $ = (id) => document.getElementById(id);
+
 // DOM references
-const appShell = document.getElementById('app');
 const navItems = document.querySelectorAll('.nav-item');
 const tabViews = document.querySelectorAll('.tab-view');
+const inputVehicleName = $('input-vehicle-name');
+const inputProfileName = $('input-profile-name');
+const cockpitVehicleEl = $('cockpit-vehicle');
+const tilePttState = $('tile-ptt-state');
+const chkAutoPause = $('chk-autopause');
+const chkWakeLock = $('chk-wakelock');
+const selectMapStyle = $('select-map-style');
 
-// Home / Settings DOM
-const homeTotalKmEl = document.getElementById('home-total-km');
-const homeLevelBadge = document.getElementById('home-level-badge');
-const homeLevelFill = document.getElementById('home-level-fill');
-const inputVehicleName = document.getElementById('input-vehicle-name');
-const cockpitVehicleEl = document.getElementById('cockpit-vehicle');
-const tileOpenPtt = document.getElementById('tile-open-ptt');
-const tilePttState = document.getElementById('tile-ptt-state');
-const tileGoRide = document.getElementById('tile-go-ride');
-const btnHomeDemo = document.getElementById('btn-home-demo');
-const chkAutoPause = document.getElementById('chk-autopause');
-const chkWakeLock = document.getElementById('chk-wakelock');
-const selectMapStyle = document.getElementById('select-map-style');
+// Cockpit
+const gpsBadge = $('gps-badge');
+const gpsText = $('gps-text');
+const btnHud = $('btn-hud');
+const rideStateBadge = $('ride-state-badge');
+const speedValueEl = $('speed-value');
+const mapSpeedEl = $('map-speed');
+const time060El = $('time-0-60');
+const time0100El = $('time-0-100');
+const time0400El = $('time-0-400');
+const leanBikeBar = $('lean-bike-bar');
+const leanCurrentEl = $('lean-current');
+const leanMaxLeftEl = $('lean-max-left');
+const leanMaxRightEl = $('lean-max-right');
+const btnSensorPerm = $('btn-sensor-perm');
+const statMaxSpeedEl = $('stat-max-speed');
+const statAvgSpeedEl = $('stat-avg-speed');
+const statDistanceEl = $('stat-distance');
+const statDurationEl = $('stat-duration');
+const statAltitudeEl = $('stat-altitude');
+const mapTileWarn = $('map-tile-warn');
+const btnFollowMap = $('btn-follow-map');
+const btnStartPause = $('btn-start-pause');
+const btnFinish = $('btn-finish');
+const btnLeft = $('btn-left');
 
-// Cockpit DOM
-const gpsBadge = document.getElementById('gps-badge');
-const gpsText = document.getElementById('gps-text');
-const btnDemo = document.getElementById('btn-demo');
-const btnHud = document.getElementById('btn-hud');
-const rideStateBadge = document.getElementById('ride-state-badge');
-const speedValueEl = document.getElementById('speed-value');
-const time060El = document.getElementById('time-0-60');
-const time0100El = document.getElementById('time-0-100');
-const time0400El = document.getElementById('time-0-400');
+const historyList = $('history-list');
 
-const leanBikeBar = document.getElementById('lean-bike-bar');
-const leanCurrentEl = document.getElementById('lean-current');
-const leanMaxLeftEl = document.getElementById('lean-max-left');
-const leanMaxRightEl = document.getElementById('lean-max-right');
-const btnCalibrate = document.getElementById('btn-calibrate');
-const btnSensorPerm = document.getElementById('btn-sensor-perm');
-
-const statMaxSpeedEl = document.getElementById('stat-max-speed');
-const statAvgSpeedEl = document.getElementById('stat-avg-speed');
-const statDistanceEl = document.getElementById('stat-distance');
-const statDurationEl = document.getElementById('stat-duration');
-const statAltitudeEl = document.getElementById('stat-altitude');
-const statPointsEl = document.getElementById('stat-points');
-
-const mapCard = document.getElementById('map-card');
-const mapTileWarn = document.getElementById('map-tile-warn');
-const btnCycleMap = document.getElementById('btn-cycle-map');
-const btnFollowMap = document.getElementById('btn-follow-map');
-const btnExpandMap = document.getElementById('btn-expand-map');
-const btnStartPause = document.getElementById('btn-start-pause');
-const btnFinish = document.getElementById('btn-finish');
-
-// Profile & Summary DOM
-const profileNameEl = document.getElementById('profile-name');
-const profileVehicleEl = document.getElementById('profile-vehicle');
-const profTotalKmEl = document.getElementById('prof-total-km');
-const profTotalTripsEl = document.getElementById('prof-total-trips');
-const profBestSpeedEl = document.getElementById('prof-best-speed');
-const historyList = document.getElementById('history-list');
-const summaryModal = document.getElementById('summary-modal');
-const summaryBackdrop = document.getElementById('summary-backdrop');
-const btnCloseSummary = document.getElementById('btn-close-summary');
-
-// PTT / Intercom DOM
-const pttStatusPill = document.getElementById('ptt-status-pill');
-const btnTestAudio = document.getElementById('btn-test-audio');
-const tabModePrimary = document.getElementById('tab-mode-primary');
-const tabModeBackup = document.getElementById('tab-mode-backup');
-const pttNicknameInput = document.getElementById('ptt-nickname');
-const pttRoomInput = document.getElementById('ptt-room');
-const pttBackupBox = document.getElementById('ptt-backup-box');
-const pttLanIpInput = document.getElementById('ptt-lan-ip');
-const btnLanHost = document.getElementById('btn-lan-host');
-const btnPttConnect = document.getElementById('btn-ptt-connect');
-const pttPeersEl = document.getElementById('ptt-peers');
-const pttSpeakerBanner = document.getElementById('ptt-speaker-banner');
-const btnPttTalk = document.getElementById('btn-ptt-talk');
-const pttLogEl = document.getElementById('ptt-log');
+// PTT / Intercom
+const pttStatusPill = $('ptt-status-pill');
+const tabModePrimary = $('tab-mode-primary');
+const tabModeBackup = $('tab-mode-backup');
+const pttNicknameInput = $('ptt-nickname');
+const pttRoomInput = $('ptt-room');
+const pttBackupBox = $('ptt-backup-box');
+const pttLanIpInput = $('ptt-lan-ip');
+const btnLanHost = $('btn-lan-host');
+const btnPttConnect = $('btn-ptt-connect');
+const pttPeersEl = $('ptt-peers');
+const pttSpeakerBanner = $('ptt-speaker-banner');
+const btnPttTalk = $('btn-ptt-talk');
+const pttTalkLabel = $('ptt-talk-label');
+const pttLogEl = $('ptt-log');
 
 // App State
 const settings = loadSettings();
@@ -126,8 +106,10 @@ const state = {
   isDemo: false,
   isHud: false,
   followMap: true,
-  watchId: null,
-  isWebFallbackWatch: false,
+  source: null, // null | 'gps' | 'demo'
+  clearWatch: null,
+  lastFixTs: 0,
+  prevFix: null,
   wakeLock: null,
 
   startedAt: null,
@@ -147,7 +129,7 @@ const state = {
   lastHarshTs: 0,
 
   leanOffsetDeg: 0,
-  rawGammaDeg: 0,
+  rawLeanDeg: 0,
   currentLeanDeg: 0,
   maxLeanLeftDeg: 0,
   maxLeanRightDeg: 0,
@@ -165,8 +147,12 @@ const state = {
 // Leaflet Map Setup (with selectable layers)
 const map = L.map('map', {
   zoomControl: false,
-  attributionControl: false
+  attributionControl: true
 }).setView([16.0544, 108.2022], 14);
+
+map.attributionControl.setPrefix(false);
+// Dragging the map by hand stops auto-follow
+map.on('dragstart', () => setFollow(false));
 
 let activeTileLayer = null;
 let tileErrorCount = 0;
@@ -176,7 +162,6 @@ function applyMapLayer(styleKey) {
   settings.mapStyle = key;
   saveSettings();
   selectMapStyle.value = key;
-  btnCycleMap.textContent = TILE_LAYERS[key].name;
 
   if (activeTileLayer) {
     map.removeLayer(activeTileLayer);
@@ -184,7 +169,11 @@ function applyMapLayer(styleKey) {
   tileErrorCount = 0;
   mapTileWarn.classList.add('hidden');
 
-  activeTileLayer = L.tileLayer(TILE_LAYERS[key].url, { maxZoom: 19 });
+  activeTileLayer = L.tileLayer(TILE_LAYERS[key].url, {
+    maxZoom: 19,
+    maxNativeZoom: TILE_LAYERS[key].maxNativeZoom || 19,
+    attribution: key === 'osm' ? '© OpenStreetMap' : '© Esri'
+  });
   activeTileLayer.on('tileerror', () => {
     tileErrorCount += 1;
     if (tileErrorCount >= 4) {
@@ -198,32 +187,36 @@ function applyMapLayer(styleKey) {
 }
 
 const routeLine = L.polyline([], {
-  color: '#ffd400',
-  weight: 4,
+  color: '#ff9f0a',
+  weight: 5,
   opacity: 0.95
 }).addTo(map);
 
 const riderMarker = L.circleMarker([16.0544, 108.2022], {
-  radius: 7,
+  radius: 10,
   color: '#ffffff',
-  weight: 2,
-  fillColor: '#ffd400',
+  weight: 4,
+  fillColor: '#2b8cf0',
   fillOpacity: 1
 }).addTo(map);
 
 const demoSimulator = createDemoSimulator((pos) => handlePosition(pos));
 const teammateMarkers = new Map();
 let selectedPttMode = 'primary';
+let rankKey = 'distanceKm';
+const pageStack = [];
+let gpsToken = 0;
 let lanHostRunning = false;
 
 const intercom = createIntercomManager({
   onStatusChange: ({ state: connState, label }) => {
     pttStatusPill.textContent = label;
     pttStatusPill.className = `ptt-status ${connState}`;
-    tilePttState.textContent = label;
+    tilePttState.textContent = connState === 'offline' ? 'Chưa kết nối' : label;
     const isConnected = connState === 'connected';
+    if (!isConnected) endTalk();
     btnPttTalk.disabled = !isConnected;
-    btnPttConnect.textContent = connState === 'offline' ? 'Kết nối đoàn' : 'Ngắt kết nối';
+    btnPttConnect.textContent = connState === 'offline' ? 'Vào phòng' : 'Rời phòng';
     btnPttConnect.classList.toggle('connected', connState !== 'offline');
   },
   onPeersChange: (peers) => {
@@ -236,7 +229,7 @@ const intercom = createIntercomManager({
   },
   onSpeakingChange: (speakerName) => {
     if (speakerName) {
-      pttSpeakerBanner.textContent = `🎙️ ${speakerName} đang nói...`;
+      pttSpeakerBanner.textContent = `${speakerName} đang nói...`;
       pttSpeakerBanner.classList.remove('hidden');
     } else {
       pttSpeakerBanner.classList.add('hidden');
@@ -254,9 +247,8 @@ initSpeedGauge();
 applyMapLayer(settings.mapStyle);
 setupOrientationSensor();
 initIntercomUI();
-initGearShop({
-  onLog: (msg) => window.alert(msg)
-});
+initGearShop();
+setupNativeShell();
 refreshStatsAndHistory();
 setInterval(updateMovingClock, 500);
 
@@ -268,32 +260,82 @@ function initTabs() {
     });
   });
 
-  tileOpenPtt.addEventListener('click', () => switchTab('view-ptt'));
-  tileGoRide.addEventListener('click', () => {
-    switchTab('view-cockpit');
-    if (state.status === 'ready') {
-      startRide();
-    }
+  document.querySelectorAll('[data-open]').forEach((btn) => {
+    btn.addEventListener('click', () => openPage(btn.getAttribute('data-open')));
   });
-  btnHomeDemo.addEventListener('click', () => {
-    state.isDemo = true;
-    btnDemo.classList.add('active');
-    switchTab('view-cockpit');
-    if (state.status !== 'riding') {
-      startRide();
+  document.querySelectorAll('[data-close-page]').forEach((btn) => {
+    btn.addEventListener('click', closePage);
+  });
+  document.querySelectorAll('[data-rank]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      rankKey = btn.getAttribute('data-rank');
+      document.querySelectorAll('[data-rank]').forEach((b) => b.classList.toggle('active', b === btn));
+      refreshStatsAndHistory();
+    });
+  });
+
+  $('tile-open-ptt').addEventListener('click', () => switchTab('view-ptt'));
+  $('tile-go-ride').addEventListener('click', () => {
+    openPage('page-cockpit');
+    if (state.status === 'ready') startRide();
+  });
+  $('row-history').addEventListener('click', () => switchTab('view-history'));
+  $('row-settings').addEventListener('click', () => openPage('page-settings'));
+  $('row-demo').addEventListener('click', () => {
+    if (state.status !== 'ready') {
+      toast('Đang ghi hành trình, kết thúc trước khi chạy thử nhé.');
+      return;
     }
+    state.isDemo = true;
+    openPage('page-cockpit');
+    startRide();
   });
 }
 
 function switchTab(tabId) {
   tabViews.forEach((v) => v.classList.toggle('active', v.id === tabId));
   navItems.forEach((n) => n.classList.toggle('active', n.getAttribute('data-tab') === tabId));
-  if (tabId === 'view-cockpit') {
-    setTimeout(() => map.invalidateSize(), 100);
-  }
-  if (tabId === 'view-profile' || tabId === 'view-ride') {
-    refreshStatsAndHistory();
-  }
+  window.scrollTo(0, 0);
+  refreshStatsAndHistory();
+}
+
+// Full-screen pages stacked above the tabs
+function openPage(id) {
+  if (pageStack.includes(id)) return;
+  pageStack.push(id);
+  syncPages();
+}
+
+function closePage() {
+  if (!pageStack.length) return false;
+  pageStack.pop();
+  syncPages();
+  return true;
+}
+
+function syncPages() {
+  document.querySelectorAll('.page').forEach((p) => {
+    const idx = pageStack.indexOf(p.id);
+    if (idx >= 0 && !p.classList.contains('open')) p.scrollTop = 0;
+    p.classList.toggle('open', idx >= 0);
+    p.style.zIndex = idx >= 0 ? String(60 + idx) : '';
+  });
+  document.body.classList.toggle('page-open', pageStack.length > 0);
+  if (pageStack.includes('page-map')) setTimeout(() => map.invalidateSize(), 60);
+  if (!pageStack.length) refreshStatsAndHistory();
+  syncLocationSource();
+}
+
+// Hooks called by the Android activity (see MainActivity.java)
+function setupNativeShell() {
+  window.__evBack = () => closePage();
+  window.__evInsets = ({ top, bottom }) => {
+    document.documentElement.style.setProperty('--nat-top', `${top}px`);
+    document.documentElement.style.setProperty('--nat-bottom', `${bottom}px`);
+  };
+  try {
+    if (window.EVShell) window.__evInsets(JSON.parse(window.EVShell.getInsets()));
+  } catch {}
 }
 
 // --- Settings ---
@@ -338,12 +380,18 @@ function initSettingsUI() {
     else releaseWakeLock();
   });
   selectMapStyle.addEventListener('change', () => applyMapLayer(selectMapStyle.value));
-  btnCycleMap.addEventListener('click', () => {
+  $('btn-cycle-map').addEventListener('click', () => {
     const idx = MAP_STYLE_ORDER.indexOf(settings.mapStyle);
     const next = MAP_STYLE_ORDER[(idx + 1) % MAP_STYLE_ORDER.length];
     applyMapLayer(next);
+    toast(`Bản đồ: ${TILE_LAYERS[next].name}`);
   });
 }
+
+// The system drops the wake lock whenever the app goes to background
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && state.status === 'riding') requestWakeLock();
+});
 
 async function requestWakeLock() {
   if (!settings.wakeLock || !('wakeLock' in navigator)) return;
@@ -368,76 +416,74 @@ btnStartPause.addEventListener('click', () => {
 
 btnFinish.addEventListener('click', finishAndSaveRide);
 
-btnDemo.addEventListener('click', () => {
-  state.isDemo = !state.isDemo;
-  btnDemo.classList.toggle('active', state.isDemo);
-  if (state.status === 'riding') {
-    stopLocationSource();
-    startLocationSource();
-  } else if (state.isDemo && state.status === 'ready') {
-    startRide();
-  }
+btnLeft.addEventListener('click', () => openPage('page-settings'));
+$('btn-map').addEventListener('click', () => openPage('page-map'));
+$('btn-more').addEventListener('click', () => {
+  $('cockpit-more').scrollIntoView({ behavior: 'smooth' });
 });
 
+// Mirror only the cockpit content: a transform on an ancestor breaks fixed elements
 btnHud.addEventListener('click', () => {
   state.isHud = !state.isHud;
-  btnHud.classList.toggle('active', state.isHud);
-  appShell.classList.toggle('hud-mirror', state.isHud);
+  btnHud.setAttribute('aria-pressed', String(state.isHud));
+  $('cockpit-mirror').classList.toggle('hud-mirror', state.isHud);
 });
 
+function setFollow(on) {
+  state.followMap = on;
+  btnFollowMap.classList.toggle('active', on);
+}
 btnFollowMap.addEventListener('click', () => {
-  state.followMap = !state.followMap;
-  btnFollowMap.classList.toggle('active', state.followMap);
+  setFollow(true);
+  map.setView(riderMarker.getLatLng(), Math.max(map.getZoom(), 16));
 });
 
-btnExpandMap.addEventListener('click', () => {
-  const expanded = mapCard.classList.toggle('expanded');
-  btnExpandMap.textContent = expanded ? 'Thu nhỏ' : 'Phóng to';
-  setTimeout(() => map.invalidateSize(), 150);
-});
-
-btnCalibrate.addEventListener('click', () => {
-  state.leanOffsetDeg = state.rawGammaDeg;
+$('btn-calibrate').addEventListener('click', () => {
+  state.leanOffsetDeg = state.rawLeanDeg;
   updateLeanUI(0);
 });
-
-btnCloseSummary.addEventListener('click', () => summaryModal.classList.add('hidden'));
-summaryBackdrop.addEventListener('click', () => summaryModal.classList.add('hidden'));
 
 // --- Ride Lifecycle ---
 async function startRide() {
   resetTelemetry();
+  requestLeanPermission();
   state.status = 'riding';
   state.startedAt = new Date().toISOString();
   state.lastTickTs = Date.now();
   updateControlsUI();
   requestWakeLock();
-  await startLocationSource();
+  syncLocationSource();
 }
 
 function pauseRide() {
   state.status = 'paused';
   state.lastTickTs = null;
-  stopLocationSource();
+  state.currentSpeedKmh = 0;
+  releaseWakeLock();
+  syncLocationSource();
   updateSpeedUI(0);
   updateControlsUI();
 }
 
 async function resumeRide() {
+  // Wherever the bike moved while paused is not part of the ride
+  state.lastPoint = null;
+  state.prevFix = null;
+  state.prevSpeedSample = null;
+  state.drag.armed = false;
+  state.drag.startedAt = null;
   state.status = 'riding';
   state.lastTickTs = Date.now();
   updateControlsUI();
   requestWakeLock();
-  await startLocationSource();
+  syncLocationSource();
 }
 
 function finishAndSaveRide() {
-  stopLocationSource();
+  if (state.status === 'ready') return;
+  const wasDemo = state.isDemo;
+  state.isDemo = false;
   releaseWakeLock();
-  if (state.isDemo) {
-    state.isDemo = false;
-    btnDemo.classList.remove('active');
-  }
 
   let savedRide = null;
   if (state.track.length >= 2 || state.distanceKm > 0.01) {
@@ -452,6 +498,7 @@ function finishAndSaveRide() {
 
     savedRide = {
       id: Date.now(),
+      demo: wasDemo,
       vehicle: settings.vehicle,
       startedAt: state.startedAt || new Date().toISOString(),
       createdAt: new Date().toISOString(),
@@ -474,7 +521,7 @@ function finishAndSaveRide() {
 
     const rides = loadRides();
     rides.unshift(savedRide);
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(rides.slice(0, 30)));
+    saveRides(rides);
   }
 
   state.status = 'ready';
@@ -483,15 +530,18 @@ function finishAndSaveRide() {
   updateControlsUI();
   refreshStatsAndHistory();
 
-  if (savedRide) {
-    showRideSummary(savedRide);
-  }
+  // Leave the cockpit, then show the report
+  pageStack.length = 0;
+  if (savedRide) showRideSummary(savedRide);
+  else toast('Quãng đường quá ngắn nên chưa lưu chuyến này.');
+  syncPages();
 }
 
 function resetTelemetry() {
   state.startedAt = null;
   state.currentSpeedKmh = 0;
   state.prevSpeedSample = null;
+  state.prevFix = null;
   state.maxSpeedKmh = 0;
   state.distanceKm = 0;
   state.movingMs = 0;
@@ -511,78 +561,89 @@ function resetTelemetry() {
   leanMaxLeftEl.textContent = '0°';
   leanMaxRightEl.textContent = '0°';
   statMaxSpeedEl.textContent = '0';
-  statAvgSpeedEl.textContent = '0 km/h';
+  statAvgSpeedEl.textContent = '0';
   statDistanceEl.textContent = '0.00';
   statDurationEl.textContent = '00:00:00';
   statAltitudeEl.textContent = '--';
-  statPointsEl.textContent = '0';
   time060El.textContent = '--';
   time0100El.textContent = '--';
   time0400El.textContent = '--';
 }
 
 // --- GPS / Location Source ---
-async function startLocationSource() {
-  if (state.isDemo) {
-    gpsBadge.className = 'gps-bars good';
-    gpsText.textContent = 'Demo';
-    demoSimulator.start();
-    return;
-  }
+/** GPS runs while riding, or while the cockpit is open so it has a fix before GO. */
+function syncLocationSource() {
+  const cockpitOpen = pageStack.includes('page-cockpit');
+  let wanted = null;
+  if (state.isDemo) wanted = state.status === 'riding' ? 'demo' : null;
+  else if (state.status === 'riding' || cockpitOpen) wanted = 'gps';
+  if (wanted === state.source) return;
 
+  stopLocationSource();
+  state.source = wanted;
+  if (wanted === 'demo') {
+    demoSimulator.start({ resume: state.track.length > 0 });
+  } else if (wanted === 'gps') {
+    startGps();
+  }
+}
+
+async function startGps() {
+  const token = ++gpsToken; // a newer start/stop invalidates this one
+  gpsText.textContent = '';
+  gpsBadge.className = 'gps-pill';
   try {
     if (Capacitor.isNativePlatform()) {
       const perm = await Geolocation.requestPermissions();
+      if (token !== gpsToken) return;
       if (perm.location !== 'granted' && perm.coarseLocation !== 'granted') {
-        setGpsError('Từ chối');
+        gpsDenied();
         return;
       }
-      state.isWebFallbackWatch = false;
-      state.watchId = await Geolocation.watchPosition(
+      const id = await Geolocation.watchPosition(
         { enableHighAccuracy: true, timeout: 8000, maximumAge: 0 },
         (pos, err) => {
-          if (err) {
-            setGpsError('Lỗi');
-            return;
-          }
-          if (pos) handlePosition(pos);
+          if (token !== gpsToken) return;
+          if (err) setGpsError('Dò sóng');
+          else if (pos) handlePosition(pos);
         }
       );
+      const clear = () => Geolocation.clearWatch({ id }).catch(() => {});
+      if (token !== gpsToken) clear();
+      else state.clearWatch = clear;
     } else if ('geolocation' in navigator) {
-      state.isWebFallbackWatch = true;
-      state.watchId = navigator.geolocation.watchPosition(
+      const id = navigator.geolocation.watchPosition(
         (pos) => handlePosition(pos),
-        () => setGpsError('Lỗi'),
+        (err) => (err.code === 1 ? gpsDenied() : setGpsError('Dò sóng')),
         { enableHighAccuracy: true, timeout: 8000, maximumAge: 0 }
       );
+      state.clearWatch = () => navigator.geolocation.clearWatch(id);
     } else {
       setGpsError('Không có');
     }
   } catch {
-    setGpsError('Lỗi');
+    if (token === gpsToken) gpsDenied();
   }
 }
 
-async function stopLocationSource() {
+function stopLocationSource() {
+  gpsToken += 1;
   demoSimulator.stop();
-  if (state.watchId !== null) {
-    if (state.isWebFallbackWatch) {
-      navigator.geolocation.clearWatch(state.watchId);
-    } else {
-      await Geolocation.clearWatch({ id: state.watchId });
-    }
-    state.watchId = null;
-  }
+  state.clearWatch?.();
+  state.clearWatch = null;
+}
+
+function gpsDenied() {
+  setGpsError('Đã tắt');
+  toast('Hãy bật GPS và cho phép EVband dùng vị trí.');
 }
 
 function setGpsError(msg) {
-  gpsBadge.className = 'gps-bars poor';
+  gpsBadge.className = 'gps-pill poor';
   gpsText.textContent = msg;
 }
 
 function handlePosition(pos) {
-  if (state.status !== 'riding') return;
-
   const { latitude, longitude, altitude, speed, accuracy } = pos.coords;
   const now = pos.timestamp || Date.now();
 
@@ -590,22 +651,31 @@ function handlePosition(pos) {
     const acc = Math.round(accuracy);
     gpsText.textContent = state.isDemo ? 'Demo' : `±${acc}m`;
     gpsBadge.className =
-      acc <= 12 ? 'gps-bars good' : acc <= 35 ? 'gps-bars fair' : 'gps-bars poor';
+      acc <= 12 ? 'gps-pill good' : acc <= 35 ? 'gps-pill fair' : 'gps-pill poor';
   }
-
   if (!state.isDemo && typeof accuracy === 'number' && accuracy > 60) {
     return;
   }
 
-  let fallbackKmh = 0;
-  let deltaKm = 0;
-  if (state.lastPoint) {
-    deltaKm = haversineKm(state.lastPoint.lat, state.lastPoint.lon, latitude, longitude);
-    const dtHours = (now - state.lastPoint.ts) / 3600000;
-    if (dtHours > 0 && deltaKm < 0.5) {
-      fallbackKmh = deltaKm / dtHours;
-    }
+  state.lastFixTs = Date.now();
+  riderMarker.setLatLng([latitude, longitude]);
+  if (state.followMap) {
+    map.setView([latitude, longitude], Math.max(map.getZoom(), 15), { animate: true });
   }
+  if (typeof altitude === 'number' && !Number.isNaN(altitude)) {
+    statAltitudeEl.textContent = String(Math.round(altitude));
+  }
+  if (state.status !== 'riding') return;
+
+  // Speed estimate between two consecutive fixes, for devices that report none
+  let fallbackKmh = 0;
+  if (state.prevFix && now > state.prevFix.ts) {
+    fallbackKmh =
+      haversineKm(state.prevFix.lat, state.prevFix.lon, latitude, longitude) /
+      ((now - state.prevFix.ts) / 3600000);
+    if (fallbackKmh > 250) fallbackKmh = 0;
+  }
+  state.prevFix = { lat: latitude, lon: longitude, ts: now };
 
   const kmh = smoothSpeedKmh(state.currentSpeedKmh, speed, fallbackKmh);
   state.currentSpeedKmh = kmh;
@@ -632,12 +702,22 @@ function handlePosition(pos) {
     statMaxSpeedEl.textContent = String(Math.round(kmh));
   }
 
-  if (state.lastPoint && deltaKm >= 0.003 && deltaKm < 0.5 && kmh >= 1.5) {
-    state.distanceKm += deltaKm;
-    statDistanceEl.textContent = state.distanceKm.toFixed(2);
+  // Distance is measured from the last recorded point, and the point only moves
+  // when that distance is counted, so no stretch is ever added twice.
+  let record = !state.lastPoint;
+  if (state.lastPoint) {
+    const deltaKm = haversineKm(state.lastPoint.lat, state.lastPoint.lon, latitude, longitude);
+    if (deltaKm >= 0.004 && kmh >= 1.5) {
+      record = true;
+      const hours = (now - state.lastPoint.ts) / 3600000;
+      // Gaps (tunnels) count as long as the implied speed is believable
+      if (hours > 0 && deltaKm / hours < 250) {
+        state.distanceKm += deltaKm;
+        statDistanceEl.textContent = state.distanceKm.toFixed(2);
+      }
+    }
   }
-
-  if (!state.lastPoint || deltaKm >= 0.004) {
+  if (record) {
     state.lastPoint = { lat: latitude, lon: longitude, ts: now };
     state.track.push([latitude, longitude]);
     state.samples.push({
@@ -649,18 +729,6 @@ function handlePosition(pos) {
       ts: now
     });
     routeLine.addLatLng([latitude, longitude]);
-    statPointsEl.textContent = String(state.track.length);
-  } else {
-    state.lastPoint.ts = now;
-  }
-
-  riderMarker.setLatLng([latitude, longitude]);
-  if (state.followMap) {
-    map.setView([latitude, longitude], Math.max(map.getZoom(), 15), { animate: true });
-  }
-
-  if (typeof altitude === 'number' && !Number.isNaN(altitude)) {
-    statAltitudeEl.textContent = String(Math.round(altitude));
   }
 
   if (state.isDemo && typeof pos.demoLeanDeg === 'number') {
@@ -669,7 +737,7 @@ function handlePosition(pos) {
 
   updateDragTimer(kmh, now);
   updateSpeedUI(kmh);
-  statAvgSpeedEl.textContent = `${Math.round(computeAvgSpeedKmh())} km/h`;
+  statAvgSpeedEl.textContent = String(Math.round(computeAvgSpeedKmh()));
 
   intercom.publishPosition({
     lat: latitude,
@@ -682,6 +750,12 @@ function handlePosition(pos) {
 function updateMovingClock() {
   if (state.status !== 'riding') return;
   const now = Date.now();
+  // No GPS fix for a while: do not keep showing a frozen speed
+  if (state.currentSpeedKmh > 0 && now - state.lastFixTs > 6000) {
+    state.currentSpeedKmh = 0;
+    state.prevSpeedSample = null;
+    updateSpeedUI(0);
+  }
   if (state.lastTickTs !== null) {
     const dt = now - state.lastTickTs;
     const isMoving = !settings.autoPause || state.currentSpeedKmh >= 2;
@@ -696,7 +770,7 @@ function updateMovingClock() {
   }
   state.lastTickTs = now;
   statDurationEl.textContent = formatClockFull(state.movingMs);
-  statAvgSpeedEl.textContent = `${Math.round(computeAvgSpeedKmh())} km/h`;
+  statAvgSpeedEl.textContent = String(Math.round(computeAvgSpeedKmh()));
 }
 
 function computeAvgSpeedKmh() {
@@ -716,65 +790,71 @@ function updateDragTimer(kmh, now) {
   if (d.armed && d.startedAt === null && kmh >= 3) {
     d.startedAt = now;
     d.startDistKm = state.distanceKm;
-    d.t60 = null;
-    d.t100 = null;
-    d.t400m = null;
-    time060El.textContent = '--';
-    time0100El.textContent = '--';
-    time0400El.textContent = '--';
+    d.done = {};
   }
 
   if (d.startedAt !== null) {
-    const elapsed = (now - d.startedAt) / 1000;
-    if (d.t60 === null && kmh >= 60) {
-      d.t60 = Number(elapsed.toFixed(2));
-      time060El.textContent = `${d.t60.toFixed(2)}s`;
-    }
-    if (d.t100 === null && kmh >= 100) {
-      d.t100 = Number(elapsed.toFixed(2));
-      time0100El.textContent = `${d.t100.toFixed(2)}s`;
-    }
-    if (d.t400m === null && state.distanceKm - d.startDistKm >= 0.4) {
-      d.t400m = Number(elapsed.toFixed(2));
-      time0400El.textContent = `${d.t400m.toFixed(2)}s`;
-      d.armed = false;
-    }
+    const elapsed = Number(((now - d.startedAt) / 1000).toFixed(2));
+    // Each run counts once per target; the best run of the ride is kept
+    const mark = (key, reached, el) => {
+      if (d.done[key] || !reached) return;
+      d.done[key] = true;
+      if (d[key] === null || elapsed < d[key]) {
+        d[key] = elapsed;
+        el.textContent = `${elapsed.toFixed(2)}s`;
+      }
+    };
+    mark('t60', kmh >= 60, time060El);
+    mark('t100', kmh >= 100, time0100El);
+    mark('t400m', state.distanceKm - d.startDistKm >= 0.4, time0400El);
+    if (d.done.t400m) d.armed = false;
   }
 }
 
 // --- Lean Angle Sensor ---
 function setupOrientationSensor() {
-  if (
-    typeof DeviceOrientationEvent !== 'undefined' &&
-    typeof DeviceOrientationEvent.requestPermission === 'function'
-  ) {
+  if (!('DeviceOrientationEvent' in window)) return;
+  if (typeof DeviceOrientationEvent.requestPermission === 'function') {
     btnSensorPerm.classList.remove('hidden');
-    btnSensorPerm.addEventListener('click', async () => {
-      try {
-        const res = await DeviceOrientationEvent.requestPermission();
-        if (res === 'granted') {
-          btnSensorPerm.classList.add('hidden');
-          window.addEventListener('deviceorientation', onOrientation);
-        }
-      } catch {}
-    });
-  } else if ('DeviceOrientationEvent' in window) {
+    btnSensorPerm.addEventListener('click', requestLeanPermission);
+  } else {
     window.addEventListener('deviceorientation', onOrientation);
   }
 }
 
+// iOS needs this to run inside a tap (the GO button or "Bật cảm biến")
+function requestLeanPermission() {
+  if (typeof DeviceOrientationEvent === 'undefined') return;
+  if (typeof DeviceOrientationEvent.requestPermission !== 'function') return;
+  DeviceOrientationEvent.requestPermission()
+    .then((res) => {
+      if (res !== 'granted') return;
+      btnSensorPerm.classList.add('hidden');
+      window.addEventListener('deviceorientation', onOrientation);
+    })
+    .catch(() => {});
+}
+
 function onOrientation(event) {
   if (state.isDemo) return;
-  if (typeof event.gamma !== 'number') return;
-  state.rawGammaDeg = event.gamma;
-  const lean = Math.max(-65, Math.min(65, event.gamma - state.leanOffsetDeg));
-  updateLeanUI(lean);
+  if (typeof event.gamma !== 'number' || typeof event.beta !== 'number') return;
+  // How far the screen's horizontal axis dips below the horizon. Unlike raw gamma
+  // this stays valid when the phone stands upright on a handlebar mount.
+  const rad = Math.PI / 180;
+  const orient = screen.orientation?.angle ?? window.orientation ?? 0;
+  let dip;
+  if (orient === 90) dip = Math.sin(event.beta * rad);
+  else if (orient === 270 || orient === -90) dip = -Math.sin(event.beta * rad);
+  else dip = Math.cos(event.beta * rad) * Math.sin(event.gamma * rad);
+  const raw = Math.asin(Math.max(-1, Math.min(1, dip))) / rad;
+  state.rawLeanDeg += (raw - state.rawLeanDeg) * 0.25;
+  updateLeanUI(Math.max(-65, Math.min(65, state.rawLeanDeg - state.leanOffsetDeg)));
 }
 
 function updateLeanUI(deg) {
   state.currentLeanDeg = deg;
   const rounded = Math.round(deg);
-  leanBikeBar.style.transform = `translate(-50%, -50%) rotate(${rounded}deg)`;
+  leanBikeBar.style.transform = `rotate(${rounded}deg)`;
   leanCurrentEl.textContent =
     rounded < 0 ? `L ${Math.abs(rounded)}°` : rounded > 0 ? `R ${rounded}°` : '0°';
 
@@ -793,29 +873,28 @@ function updateLeanUI(deg) {
 // --- UI Helpers ---
 function updateSpeedUI(kmh) {
   speedValueEl.textContent = String(Math.round(kmh));
+  mapSpeedEl.textContent = state.status === 'riding' ? String(Math.round(kmh)) : 'GO';
   updateSpeedGauge(kmh);
 }
 
+const CONTROL_STATES = {
+  ready: { badge: 'SẴN SÀNG', ico: 'play', label: 'Bắt đầu', hint: 'Ghi lại hành trình' },
+  riding: { badge: 'ĐANG CHẠY', ico: 'pause', label: 'Tạm dừng', hint: 'Đang ghi, bấm để xem' },
+  paused: { badge: 'TẠM DỪNG', ico: 'play', label: 'Tiếp tục', hint: 'Đang tạm dừng' }
+};
+
 function updateControlsUI() {
-  if (state.status === 'ready') {
-    rideStateBadge.textContent = 'SẴN SÀNG';
-    rideStateBadge.className = 'ride-state ready';
-    btnStartPause.textContent = 'BẮT ĐẦU';
-    btnStartPause.classList.remove('paused-btn');
-    btnFinish.disabled = true;
-  } else if (state.status === 'riding') {
-    rideStateBadge.textContent = 'ĐANG CHẠY';
-    rideStateBadge.className = 'ride-state riding';
-    btnStartPause.textContent = 'TẠM DỪNG';
-    btnStartPause.classList.add('paused-btn');
-    btnFinish.disabled = false;
-  } else if (state.status === 'paused') {
-    rideStateBadge.textContent = 'TẠM DỪNG';
-    rideStateBadge.className = 'ride-state paused';
-    btnStartPause.textContent = 'TIẾP TỤC';
-    btnStartPause.classList.remove('paused-btn');
-    btnFinish.disabled = false;
-  }
+  const c = CONTROL_STATES[state.status];
+  rideStateBadge.textContent = c.badge;
+  rideStateBadge.className = `ride-state ${state.status}`;
+  $('main-ico').setAttribute('href', `#i-${c.ico}`);
+  btnStartPause.setAttribute('aria-label', c.label);
+  btnStartPause.classList.toggle('go', state.status !== 'riding');
+  // Finishing is only offered while paused, so one stray tap cannot end a ride
+  btnFinish.classList.toggle('hidden', state.status !== 'paused');
+  btnLeft.classList.toggle('hidden', state.status === 'paused');
+  $('tile-go-hint').textContent = c.hint;
+  $('tile-go-ride').classList.toggle('live', state.status !== 'ready');
 }
 
 // --- History, Profile & Summary ---
@@ -827,6 +906,16 @@ function loadRides() {
   }
 }
 
+function saveRides(rides) {
+  // Older rides keep their numbers (so totals never shrink) but drop the heavy track
+  const compact = rides.map((r, i) => (i < 30 ? r : { ...r, track: [], samples: [] }));
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(compact));
+  } catch {
+    toast('Bộ nhớ đầy, không lưu được. Hãy xóa bớt chuyến cũ.');
+  }
+}
+
 function sampleArray(arr, maxPts) {
   if (!arr || arr.length <= maxPts) return arr || [];
   const step = Math.ceil(arr.length / maxPts);
@@ -835,56 +924,74 @@ function sampleArray(arr, maxPts) {
 
 function showRideSummary(ride) {
   openTripSummary(ride, {
-    getTileUrl: () => (TILE_LAYERS[settings.mapStyle] || TILE_LAYERS.street).url,
+    getTileLayer: () => TILE_LAYERS[settings.mapStyle] || TILE_LAYERS.street,
     onExportPng: exportTripAsPng,
     onExportGpx: exportTripAsGpx
   });
+  openPage('page-summary');
 }
 
 function refreshStatsAndHistory() {
   const rides = loadRides();
-  const totalKm = rides.reduce((sum, r) => sum + (Number(r.distanceKm) || 0), 0);
-  const bestSpeed = rides.reduce((mx, r) => Math.max(mx, r.maxSpeedKmh || 0), 0);
+  const real = rides.filter((r) => !r.demo); // demo runs never count
+  const km = (list) => list.reduce((sum, r) => sum + (Number(r.distanceKm) || 0), 0);
+  const totalKm = km(real);
+  const bestSpeed = real.reduce((mx, r) => Math.max(mx, r.maxSpeedKmh || 0), 0);
+  const hours = real.reduce((sum, r) => sum + (r.durationMs || 0), 0) / 3600000;
   const level = Math.min(20, Math.floor(totalKm / 100) + 1);
-  const pct = Math.min(100, Math.max(8, totalKm % 100));
+  const pct = level === 20 ? 100 : totalKm % 100;
+  const now = new Date();
+  const thisYear = real.filter((r) => new Date(r.createdAt).getFullYear() === now.getFullYear());
+  const thisMonth = thisYear.filter((r) => new Date(r.createdAt).getMonth() === now.getMonth());
 
-  homeTotalKmEl.textContent = totalKm.toFixed(1);
-  homeLevelBadge.textContent = `LV ${level}`;
-  homeLevelFill.style.width = `${pct}%`;
+  $('home-total-km').textContent = totalKm.toFixed(1);
+  $('home-level-badge').textContent = `LV${level}`;
+  $('home-level-fill').style.width = `${pct}%`;
+  $('home-month-km').textContent = km(thisMonth).toFixed(1);
+  $('home-month-trips').textContent = `${thisMonth.length} chuyến`;
+  $('home-best').textContent = String(bestSpeed);
 
-  profileNameEl.textContent = (pttNicknameInput?.value || 'RIDER').toUpperCase();
-  profileVehicleEl.textContent = `${settings.vehicle} • Thành viên EVband`;
-  profTotalKmEl.textContent = totalKm.toFixed(1);
-  profTotalTripsEl.textContent = String(rides.length);
-  profBestSpeedEl.textContent = String(bestSpeed);
+  const name = pttNicknameInput.value.trim() || 'Rider';
+  $('profile-name').textContent = name;
+  $('profile-avatar').textContent = name[0].toUpperCase();
+  $('profile-level').textContent = `LV${level}`;
+  $('profile-vehicle').textContent = settings.vehicle;
+  $('prof-total-km').textContent = totalKm.toFixed(totalKm < 100 ? 1 : 0);
+  $('prof-total-trips').textContent = String(real.length);
+  $('prof-best-speed').textContent = String(bestSpeed);
+  $('prof-hours').textContent = hours.toFixed(1);
+
+  renderRank(thisYear, now.getFullYear());
+
+  const dateOf = (r) =>
+    new Date(r.createdAt).toLocaleString('vi-VN', {
+      day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit'
+    });
 
   if (!rides.length) {
-    historyList.innerHTML = '<p class="empty-msg">Chưa có chuyến đi nào được lưu.</p>';
+    historyList.innerHTML = '<div class="card empty-msg">Chưa có chuyến đi nào. Bấm GO để ghi chuyến đầu tiên.</div>';
     return;
   }
 
   historyList.innerHTML = rides
-    .map((r) => {
-      const dateStr = new Date(r.createdAt).toLocaleString('vi-VN');
-      return `
-        <div class="history-item">
-          <div class="history-top">
-            <strong>${r.vehicle || settings.vehicle} • ${dateStr}</strong>
-            <span>Điểm ${r.score ?? 95}</span>
-          </div>
-          <div class="history-metrics">
-            <div><span>Quãng đường</span><strong>${r.distanceKm} km</strong></div>
-            <div><span>Cực tốc</span><strong>${r.maxSpeedKmh} km/h</strong></div>
-            <div><span>TB</span><strong>${r.avgSpeedKmh} km/h</strong></div>
-            <div><span>Thời gian</span><strong>${formatClockFull(r.durationMs)}</strong></div>
-          </div>
-          <div class="history-actions">
-            <button class="mini-btn active" data-sum-id="${r.id}">Xem tổng kết</button>
-            <button class="mini-btn" data-del-id="${r.id}">Xóa</button>
-          </div>
-        </div>
-      `;
-    })
+    .map(
+      (r) => `
+        <article class="card history-item">
+          <button class="history-open" data-sum-id="${esc(r.id)}" type="button">
+            <span class="history-top">
+              <strong>${esc(r.vehicle || settings.vehicle)}${r.demo ? ' <em class="tag">Demo</em>' : ''}</strong>
+              <small>${esc(dateOf(r))}</small>
+            </span>
+            <span class="history-metrics">
+              <span><b class="num">${esc(r.distanceKm)}</b>km</span>
+              <span><b class="num">${esc(formatClockFull(r.durationMs))}</b>thời gian</span>
+              <span><b class="num">${esc(r.avgSpeedKmh)}</b>TB km/h</span>
+              <span><b class="num">${esc(r.maxSpeedKmh)}</b>max km/h</span>
+            </span>
+          </button>
+          <button class="history-del" data-del-id="${esc(r.id)}" type="button">Xóa</button>
+        </article>`
+    )
     .join('');
 
   historyList.querySelectorAll('[data-sum-id]').forEach((btn) => {
@@ -897,12 +1004,34 @@ function refreshStatsAndHistory() {
 
   historyList.querySelectorAll('[data-del-id]').forEach((btn) => {
     btn.addEventListener('click', () => {
+      if (!window.confirm('Xóa chuyến đi này?')) return;
       const id = Number(btn.getAttribute('data-del-id'));
       const filtered = loadRides().filter((item) => item.id !== id);
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(filtered));
+      saveRides(filtered);
       refreshStatsAndHistory();
     });
   });
+}
+
+function renderRank(rides, year) {
+  $('rank-year').textContent = String(year);
+  const unit = rankKey === 'distanceKm' ? 'km' : 'km/h';
+  const top = rides.filter((r) => r[rankKey] > 0).sort((a, b) => b[rankKey] - a[rankKey]).slice(0, 5);
+  $('rank-list').innerHTML = top.length
+    ? top
+        .map(
+          (r, i) => `
+        <div class="rank-row">
+          <i class="num">${i + 1}</i>
+          <div>
+            <span>${esc(r.vehicle || settings.vehicle)} · ${esc(new Date(r.createdAt).toLocaleDateString('vi-VN'))}</span>
+            <b class="num">${esc(r[rankKey])} ${unit}</b>
+            <div class="bar"><div style="width:${(r[rankKey] / top[0][rankKey]) * 100}%"></div></div>
+          </div>
+        </div>`
+        )
+        .join('')
+    : '<p class="empty-msg">Chưa có chuyến nào trong năm nay.</p>';
 }
 
 // --- Dual-Mode Intercom (4G Primary + Wi-Fi LAN Backup) ---
@@ -912,8 +1041,11 @@ function initIntercomUI() {
     if (saved.name) pttNicknameInput.value = saved.name;
     if (saved.room) pttRoomInput.value = saved.room;
     if (saved.lanIp) pttLanIpInput.value = saved.lanIp;
-    if (saved.mode === 'backup') setPttMode('backup');
-  } catch {}
+    setPttMode(saved.mode === 'backup' ? 'backup' : 'primary');
+  } catch {
+    setPttMode('primary');
+  }
+  inputProfileName.value = pttNicknameInput.value;
 
   const savePrefs = () => {
     localStorage.setItem(
@@ -926,6 +1058,17 @@ function initIntercomUI() {
       })
     );
   };
+
+  inputProfileName.addEventListener('input', () => {
+    pttNicknameInput.value = inputProfileName.value;
+    savePrefs();
+    refreshStatsAndHistory();
+  });
+  pttNicknameInput.addEventListener('input', () => {
+    inputProfileName.value = pttNicknameInput.value;
+    savePrefs();
+  });
+  [pttRoomInput, pttLanIpInput].forEach((el) => el.addEventListener('change', savePrefs));
 
   tabModePrimary.addEventListener('click', () => {
     setPttMode('primary');
@@ -943,7 +1086,7 @@ function initIntercomUI() {
     });
   });
 
-  btnTestAudio.addEventListener('click', () => {
+  $('btn-test-audio').addEventListener('click', () => {
     intercom.testSpeakerBeep();
     pttLogEl.textContent = 'Đã phát tiếng bíp kiểm tra loa!';
   });
@@ -954,7 +1097,7 @@ function initIntercomUI() {
         const res = await intercom.startLanHost(8765);
         lanHostRunning = true;
         btnLanHost.classList.add('active');
-        btnLanHost.textContent = 'Tắt Trạm LAN';
+        btnLanHost.textContent = 'Tắt trạm';
         const ipText = res.ips && res.ips.length ? res.ips.join(', ') : '192.168.43.1';
         pttLanIpInput.value = '127.0.0.1';
         pttLogEl.textContent = `Đang mở Trạm LAN (Port 8765). Xe khác nhập IP: ${ipText}`;
@@ -965,7 +1108,7 @@ function initIntercomUI() {
       await intercom.stopLanHost();
       lanHostRunning = false;
       btnLanHost.classList.remove('active');
-      btnLanHost.textContent = 'Mở Trạm (Android)';
+      btnLanHost.textContent = 'Mở trạm (Android)';
       pttLogEl.textContent = 'Đã tắt Trạm LAN.';
     }
   });
@@ -988,21 +1131,24 @@ function initIntercomUI() {
     e.preventDefault();
     if (btnPttTalk.disabled) return;
     btnPttTalk.classList.add('talking');
-    btnPttTalk.textContent = 'ĐANG PHÁT... THẢ ĐỂ NGHE';
+    try {
+      btnPttTalk.setPointerCapture(e.pointerId);
+    } catch {}
+    pttTalkLabel.textContent = 'Đang phát, thả để nghe';
     intercom.startPtt();
-  };
-
-  const endTalk = () => {
-    if (!btnPttTalk.classList.contains('talking')) return;
-    btnPttTalk.classList.remove('talking');
-    btnPttTalk.textContent = 'GIỮ ĐỂ NÓI (PTT)';
-    intercom.stopPtt();
   };
 
   btnPttTalk.addEventListener('pointerdown', beginTalk);
   btnPttTalk.addEventListener('pointerup', endTalk);
   btnPttTalk.addEventListener('pointercancel', endTalk);
   btnPttTalk.addEventListener('lostpointercapture', endTalk);
+}
+
+function endTalk() {
+  if (!btnPttTalk.classList.contains('talking')) return;
+  btnPttTalk.classList.remove('talking');
+  pttTalkLabel.textContent = 'Giữ để nói';
+  intercom.stopPtt();
 }
 
 function setPttMode(nextMode) {
@@ -1012,8 +1158,8 @@ function setPttMode(nextMode) {
   pttBackupBox.classList.toggle('hidden', nextMode !== 'backup');
   pttLogEl.textContent =
     nextMode === 'primary'
-      ? 'Chế độ Chính: Dùng 4G/Internet, đi xa thoải mái, dữ liệu siêu nhẹ.'
-      : 'Chế độ Dự phòng: 1 xe bật Wi-Fi Hotspot (tắt 4G nếu muốn 0đ), các xe nối vào LAN.';
+      ? 'Dùng 4G/Internet, đi xa thoải mái, rất ít dữ liệu.'
+      : 'Một xe bật Wi-Fi Hotspot, các xe khác nối vào. Không tốn 4G.';
 }
 
 function syncTeammateMarkers(peers) {
@@ -1021,7 +1167,8 @@ function syncTeammateMarkers(peers) {
   for (const peer of peers) {
     if (typeof peer.lat !== 'number' || typeof peer.lon !== 'number') continue;
     activeIds.add(peer.id);
-    const label = `${peer.name} • ${peer.speed} km/h`;
+    // Names come from a public broker and Leaflet renders tooltips as HTML
+    const label = esc(`${peer.name} • ${peer.speed} km/h`);
     let marker = teammateMarkers.get(peer.id);
     if (!marker) {
       marker = L.circleMarker([peer.lat, peer.lon], {

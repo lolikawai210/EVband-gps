@@ -1,3 +1,5 @@
+import { esc, safeUrl, toast } from './ui.js';
+
 const GEAR_STORAGE_KEY = 'evband_community_gear_v1';
 
 const DEFAULT_GEAR_ITEMS = [
@@ -39,14 +41,29 @@ const DEFAULT_GEAR_ITEMS = [
   }
 ];
 
+/** Normalise stored / imported entries so a malformed one cannot break the list. */
+function cleanItems(list) {
+  return list
+    .filter((it) => it && typeof it === 'object' && it.title)
+    .map((it, i) => ({
+      id: String(it.id ?? `${Date.now()}_${i}`),
+      title: String(it.title),
+      category: String(it.category || 'Phụ kiện xe'),
+      price: String(it.price || 'Tham khảo'),
+      author: String(it.author || 'Rider'),
+      note: String(it.note || ''),
+      url: safeUrl(it.url)
+    }));
+}
+
 export function loadGearItems() {
   try {
     const raw = localStorage.getItem(GEAR_STORAGE_KEY);
-    if (!raw) return [...DEFAULT_GEAR_ITEMS];
+    if (!raw) return cleanItems(DEFAULT_GEAR_ITEMS);
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) && parsed.length ? parsed : [...DEFAULT_GEAR_ITEMS];
+    return Array.isArray(parsed) ? cleanItems(parsed) : cleanItems(DEFAULT_GEAR_ITEMS);
   } catch {
-    return [...DEFAULT_GEAR_ITEMS];
+    return cleanItems(DEFAULT_GEAR_ITEMS);
   }
 }
 
@@ -54,7 +71,7 @@ export function saveGearItems(items) {
   localStorage.setItem(GEAR_STORAGE_KEY, JSON.stringify(items));
 }
 
-export function initGearShop({ onLog }) {
+export function initGearShop() {
   const listEl = document.getElementById('gear-list');
   const searchEl = document.getElementById('gear-search');
   const filterBtns = document.querySelectorAll('.gear-cat-btn');
@@ -88,20 +105,20 @@ export function initGearShop({ onLog }) {
         (item) => `
         <article class="gear-card">
           <div class="gear-top">
-            <span class="gear-cat-tag">${item.category}</span>
-            <strong class="gear-price">${item.price || 'Tham khảo'}</strong>
+            <span class="gear-cat-tag">${esc(item.category)}</span>
+            <strong class="gear-price">${esc(item.price)}</strong>
           </div>
-          <h3 class="gear-title">${item.title}</h3>
-          <p class="gear-note">${item.note}</p>
+          <h3 class="gear-title">${esc(item.title)}</h3>
+          <p class="gear-note">${esc(item.note)}</p>
           <div class="gear-footer">
-            <span class="gear-author">Chia sẻ bởi: ${item.author || 'Rider'}</span>
+            <span class="gear-author">bởi ${esc(item.author)}</span>
             <div class="gear-links">
               ${
                 item.url
-                  ? `<a class="mini-btn gear-link-btn" href="${item.url}" target="_blank" rel="noopener noreferrer">Xem link</a>`
+                  ? `<a class="chip solid" href="${esc(item.url)}" target="_blank" rel="noopener noreferrer">Xem link</a>`
                   : ''
               }
-              <button class="mini-btn" data-del-gear="${item.id}" type="button">Xóa</button>
+              <button class="chip" data-del-gear="${esc(item.id)}" type="button">Xóa</button>
             </div>
           </div>
         </article>
@@ -111,7 +128,8 @@ export function initGearShop({ onLog }) {
 
     listEl.querySelectorAll('[data-del-gear]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        const id = Number(btn.getAttribute('data-del-gear'));
+        const id = btn.getAttribute('data-del-gear');
+        if (!window.confirm('Xóa món đồ này khỏi danh sách?')) return;
         items = items.filter((it) => it.id !== id);
         saveGearItems(items);
         render();
@@ -143,12 +161,12 @@ export function initGearShop({ onLog }) {
     if (!title) return;
 
     items.unshift({
-      id: Date.now(),
+      id: String(Date.now()),
       title,
       category,
       price: price || 'Tham khảo',
       author,
-      url,
+      url: safeUrl(url),
       note: note || 'Món đồ anh em chia sẻ để chạy tour.'
     });
     saveGearItems(items);
@@ -158,10 +176,11 @@ export function initGearShop({ onLog }) {
   });
 
   btnShareJson?.addEventListener('click', async () => {
-    const json = JSON.stringify(items);
-    if (navigator.clipboard) {
-      await navigator.clipboard.writeText(json).catch(() => {});
-      if (onLog) onLog('Đã copy danh sách đồ chơi (JSON) để gửi cho bạn bè!');
+    try {
+      await navigator.clipboard.writeText(JSON.stringify(items));
+      toast('Đã copy danh sách, dán gửi cho bạn bè nhé!');
+    } catch {
+      toast('Máy không cho phép copy.');
     }
   });
 
@@ -171,12 +190,17 @@ export function initGearShop({ onLog }) {
     try {
       const parsed = JSON.parse(pasted);
       if (Array.isArray(parsed)) {
-        items = parsed;
+        const incoming = cleanItems(parsed);
+        const ids = new Set(incoming.map((it) => it.id));
+        items = [...incoming, ...items.filter((it) => !ids.has(it.id))];
         saveGearItems(items);
         render();
+        toast(`Đã nhập ${incoming.length} món.`);
+      } else {
+        toast('Mã không hợp lệ.');
       }
     } catch {
-      window.alert('Mã JSON không hợp lệ.');
+      toast('Mã không hợp lệ.');
     }
   });
 
