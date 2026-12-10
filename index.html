@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#090c12" />
+  <title>MotoBand GPS - Đồng hồ Moto</title>
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- Top Header / Status Bar -->
+    <header class="top-bar">
+      <div class="brand">
+        <span class="brand-dot"></span>
+        <span class="brand-text">MOTOBAND <small>GPS</small></span>
+      </div>
+
+      <div class="status-pills">
+        <div id="gps-badge" class="pill pill-gps offline" title="Độ chính xác GPS">
+          <span class="gps-dot"></span>
+          <span id="gps-text">GPS: Chờ</span>
+        </div>
+        <button id="btn-demo" class="pill pill-btn" type="button" title="Chạy thử mô phỏng không cần ra đường">
+          Demo
+        </button>
+        <button id="btn-hud" class="pill pill-btn" type="button" title="Chế độ phản chiếu kính (HUD)">
+          HUD
+        </button>
+        <button id="btn-history" class="pill pill-btn" type="button" title="Lịch sử chuyến đi">
+          Lịch sử
+        </button>
+      </div>
+    </header>
+
+    <!-- Main Cockpit Content -->
+    <main id="cockpit" class="cockpit">
+      <!-- Speedometer Gauge Card -->
+      <section class="card gauge-card">
+        <div class="gauge-wrapper">
+          <svg class="speed-svg" viewBox="0 0 260 190" aria-label="Đồng hồ tốc độ">
+            <defs>
+              <linearGradient id="speedGradient" x1="0%" y1="100%" x2="100%" y2="0%">
+                <stop offset="0%" stop-color="#00e5ff" />
+                <stop offset="55%" stop-color="#38ef7d" />
+                <stop offset="80%" stop-color="#ffb300" />
+                <stop offset="100%" stop-color="#ff3d57" />
+              </linearGradient>
+              <filter id="glow">
+                <feGaussianBlur stdDeviation="3" result="coloredBlur" />
+                <feMerge>
+                  <feMergeNode in="coloredBlur" />
+                  <feMergeNode in="SourceGraphic" />
+                </feMerge>
+              </filter>
+            </defs>
+
+            <!-- Background Track Arc (240 deg sweep from 150deg to 390deg) -->
+            <path
+              id="gauge-track"
+              class="gauge-track"
+              d=""
+              fill="none"
+              stroke-width="14"
+              stroke-linecap="round"
+            />
+
+            <!-- Tick Marks -->
+            <g id="gauge-ticks" class="gauge-ticks"></g>
+
+            <!-- Active Speed Arc -->
+            <path
+              id="gauge-fill"
+              class="gauge-fill"
+              d=""
+              fill="none"
+              stroke="url(#speedGradient)"
+              stroke-width="14"
+              stroke-linecap="round"
+              filter="url(#glow)"
+            />
+          </svg>
+
+          <div class="speed-readout">
+            <span id="ride-state-badge" class="ride-state ready">SẴN SÀNG</span>
+            <div id="speed-value" class="speed-number">0</div>
+            <div class="speed-unit">km/h</div>
+          </div>
+        </div>
+
+        <!-- 0-60 & 0-100 Drag Timer Strip -->
+        <div class="drag-strip">
+          <div class="drag-item">
+            <span class="drag-label">0–60 km/h</span>
+            <strong id="time-0-60" class="drag-val">--.- s</strong>
+          </div>
+          <div class="drag-divider"></div>
+          <div class="drag-item">
+            <span class="drag-label">0–100 km/h</span>
+            <strong id="time-0-100" class="drag-val">--.- s</strong>
+          </div>
+          <div class="drag-divider"></div>
+          <div class="drag-item">
+            <span class="drag-label">Tăng tốc</span>
+            <strong id="drag-status" class="drag-status">Chờ dừng</strong>
+          </div>
+        </div>
+      </section>
+
+      <!-- Lean Angle Card (Góc nghiêng vào cua) -->
+      <section class="card lean-card">
+        <div class="card-head">
+          <span class="card-title">GÓC NGHIÊNG (LEAN ANGLE)</span>
+          <div class="lean-actions">
+            <button id="btn-sensor-perm" class="mini-btn hidden" type="button">Bật cảm biến</button>
+            <button id="btn-calibrate" class="mini-btn" type="button">Đặt 0°</button>
+          </div>
+        </div>
+
+        <div class="lean-body">
+          <div class="lean-side">
+            <span class="lean-dir">TRÁI MAX</span>
+            <strong id="lean-max-left" class="lean-num">0°</strong>
+          </div>
+
+          <div class="lean-meter">
+            <div class="lean-horizon-bg">
+              <div class="lean-center-mark"></div>
+              <div id="lean-bike-bar" class="lean-bike-bar"></div>
+            </div>
+            <div id="lean-current" class="lean-current">0°</div>
+          </div>
+
+          <div class="lean-side right">
+            <span class="lean-dir">PHẢI MAX</span>
+            <strong id="lean-max-right" class="lean-num">0°</strong>
+          </div>
+        </div>
+      </section>
+
+      <!-- Telemetry Stats Grid -->
+      <section class="stats-grid">
+        <div class="stat-box">
+          <span class="stat-label">MAX SPEED</span>
+          <div class="stat-value"><span id="stat-max-speed">0</span> <small>km/h</small></div>
+        </div>
+        <div class="stat-box">
+          <span class="stat-label">AVG SPEED</span>
+          <div class="stat-value"><span id="stat-avg-speed">0</span> <small>km/h</small></div>
+        </div>
+        <div class="stat-box">
+          <span class="stat-label">QUÃNG ĐƯỜNG</span>
+          <div class="stat-value"><span id="stat-distance">0.00</span> <small>km</small></div>
+        </div>
+        <div class="stat-box">
+          <span class="stat-label">THỜI GIAN CHẠY</span>
+          <div class="stat-value"><span id="stat-duration">00:00</span></div>
+        </div>
+        <div class="stat-box">
+          <span class="stat-label">ĐỘ CAO</span>
+          <div class="stat-value"><span id="stat-altitude">--</span> <small>m</small></div>
+        </div>
+        <div class="stat-box">
+          <span class="stat-label">ĐIỂM GPS</span>
+          <div class="stat-value"><span id="stat-points">0</span> <small>pts</small></div>
+        </div>
+      </section>
+
+      <!-- Live Route Map Card -->
+      <section id="map-card" class="card map-card">
+        <div class="card-head">
+          <span class="card-title">BẢN ĐỒ LỘ TRÌNH</span>
+          <div class="map-actions">
+            <button id="btn-follow-map" class="mini-btn active" type="button">Tự bám xe</button>
+            <button id="btn-expand-map" class="mini-btn" type="button">Phóng to</button>
+          </div>
+        </div>
+        <div id="map" class="map-container"></div>
+      </section>
+    </main>
+
+    <!-- Bottom Glove-Friendly Controls -->
+    <footer class="bottom-controls">
+      <button id="btn-start-pause" class="ctrl-btn primary" type="button">
+        BẮT ĐẦU CHẠY
+      </button>
+      <button id="btn-finish" class="ctrl-btn danger" type="button" disabled>
+        KẾT THÚC
+      </button>
+    </footer>
+  </div>
+
+  <!-- Ride History Modal -->
+  <div id="history-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="history-title">
+    <div class="modal-backdrop" id="history-backdrop"></div>
+    <div class="modal-panel">
+      <div class="modal-header">
+        <h2 id="history-title">Lịch sử chuyến đi</h2>
+        <button id="btn-close-history" class="mini-btn" type="button">Đóng</button>
+      </div>
+      <div id="history-list" class="history-list">
+        <p class="empty-msg">Chưa có chuyến đi nào được lưu.</p>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>

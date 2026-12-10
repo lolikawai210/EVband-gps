@@ -1,0 +1,13 @@
+{
+  "appId": "com.motoband.gps",
+  "appName": "MotoBand GPS",
+  "webDir": "dist",
+  "server": {
+    "androidScheme": "https"
+  },
+  "plugins": {
+    "Geolocation": {
+      "enableHighAccuracy": true
+    }
+  }
+}
