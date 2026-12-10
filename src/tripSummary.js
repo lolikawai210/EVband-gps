@@ -109,7 +109,7 @@ export function openTripSummary(ride, { getTileUrl, onExportGpx, onExportPng }) 
           <strong class="sum-vehicle-name">${ride.vehicle || 'Xe của tôi'}</strong>
           <div class="sum-date">${startStr}</div>
         </div>
-        <span class="sum-badge">MOTOBAND</span>
+        <span class="sum-badge">EVBAND</span>
       </div>
       <div class="sum-4grid">
         <div><strong>${formatClockFull(ride.durationMs)}</strong><span>Thời gian</span></div>
@@ -239,7 +239,7 @@ export function exportTripAsPng(ride) {
   ctx.fillRect(28, 28, 664, 110);
   ctx.fillStyle = '#ffd400';
   ctx.font = 'bold 30px sans-serif';
-  ctx.fillText('MOTOBAND GPS • TỔNG KẾT HÀNH TRÌNH', 52, 78);
+  ctx.fillText('EVBAND • TỔNG KẾT HÀNH TRÌNH', 52, 78);
   ctx.fillStyle = '#9aa6bd';
   ctx.font = '20px sans-serif';
   ctx.fillText(`${ride.vehicle || 'Xe của tôi'} • ${new Date(ride.createdAt).toLocaleString('vi-VN')}`, 52, 114);

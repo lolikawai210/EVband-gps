@@ -31,6 +31,22 @@ jobs:
           npm run build
           npx cap sync android
 
+      - name: Cache Android Debug Keystore (consistent signature)
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: android-debug-keystore-evband-v1
+
+      - name: Ensure Android Debug Keystore exists
+        run: |
+          mkdir -p ~/.android
+          if [ ! -f ~/.android/debug.keystore ]; then
+            keytool -genkey -v -keystore ~/.android/debug.keystore \
+              -storepass android -alias androiddebugkey -keypass android \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=EVband Debug,O=EVband,C=VN"
+          fi
+
       - name: Build Debug APK
         run: |
           chmod +x android/gradlew
@@ -40,7 +56,7 @@ jobs:
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Android-APK
+          name: EVband-Android-APK
           path: android/app/build/outputs/apk/debug/app-debug.apk
 
   build-ios:
@@ -130,11 +146,11 @@ jobs:
 
           mkdir -p Payload
           cp -R "$APP" Payload/
-          zip -qry EVbandGPS.ipa Payload
-          echo "Packed EVbandGPS.ipa successfully."
+          zip -qry EVband.ipa Payload
+          echo "Packed EVband.ipa successfully."
 
       - name: Upload IPA
         uses: actions/upload-artifact@v4
         with:
-          name: iOS-IPA
-          path: EVbandGPS.ipa
+          name: EVband-iOS-IPA
+          path: EVband.ipa

@@ -1,6 +1,6 @@
 {
-  "appId": "com.motoband.gps",
-  "appName": "MotoBand GPS",
+  "appId": "com.evband.gps",
+  "appName": "EVband",
   "webDir": "dist",
   "server": {
     "androidScheme": "https"
