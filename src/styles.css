@@ -171,6 +171,17 @@ h1, h2, h3, p { margin: 0; }
 .ptt-talk-btn .ico { width: 46px; height: 46px; }
 .ptt-talk-btn:disabled { background: #ddd; color: #777; cursor: not-allowed; }
 .ptt-talk-btn.talking { background: var(--red); box-shadow: 0 0 0 14px rgba(225, 85, 84, 0.2); }
+.talk-row { display: flex; align-items: center; justify-content: center; gap: 14px; width: 100%; }
+.round-toggle { display: flex; flex-direction: column; align-items: center; gap: 7px; width: 66px; font-size: 12px; color: var(--text-2); }
+.round-toggle i { position: relative; display: grid; place-items: center; width: 56px; height: 56px; border-radius: 50%; background: #e0f6ed; color: #14734f; }
+.round-toggle .ico { width: 26px; height: 26px; }
+.round-toggle.off i { background: var(--fill); color: #777; }
+.round-toggle.off i::after { content: ""; position: absolute; width: 34px; height: 2px; border-radius: 1px; background: currentColor; transform: rotate(45deg); }
+.round-toggle.live i { background: var(--red); color: #fff; }
+.round-toggle:disabled { opacity: 0.5; }
+.form-grid .full { grid-column: 1 / -1; }
+#invite-room { margin-bottom: 14px; }
+.bubble .join { display: block; margin-top: 8px; min-height: 40px; padding: 0 16px; border-radius: 20px; background: var(--yellow); color: #1c1c1c; font-weight: 700; }
 .ptt-speaker { padding: 8px 14px; border-radius: 16px; background: #e0f6ed; color: #14734f; font-size: 13px; font-weight: 600; }
 
 /* ---------- History ---------- */
@@ -423,6 +434,12 @@ body:not(.logged-in) .only-in, body.logged-in .only-out { display: none; }
 .auth-logo { text-align: center; font-size: 46px; padding: 26px 0 12px; }
 .auth-logo b { background: #1c1c1c; color: var(--yellow); padding: 0 10px; margin-left: 4px; border-radius: 6px; }
 #auth-form .field input, #compose-form .field input, #compose-form textarea, #qr-manual input { background: #fff; border: 1px solid #ddd; border-radius: 10px; min-height: 46px; padding: 10px 12px; font-size: 16px; color: var(--text); width: 100%; resize: vertical; }
+.auth-social { display: flex; flex-direction: column; gap: 10px; }
+.or { display: flex; align-items: center; gap: 12px; color: var(--muted); font-size: 13px; }
+.or::before, .or::after { content: ""; flex: 1; height: 1px; background: #ddd; }
+.btn-social { display: flex; align-items: center; justify-content: center; gap: 10px; min-height: 48px; border: 1px solid #ddd; border-radius: 10px; background: #fff; font-size: 15px; font-weight: 600; }
+.btn-social svg { width: 20px; height: 20px; }
+.auth-social.hidden, .btn-social.hidden { display: none; }
 #auth-msg:empty { display: none; }
 #auth-msg { color: #b3352c; }
 .btn:disabled { opacity: 0.45; }

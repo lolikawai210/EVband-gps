@@ -1,23 +1,30 @@
 import { createClient } from '@supabase/supabase-js';
+import { Capacitor } from '@capacitor/core';
+import { App } from '@capacitor/app';
 import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
 import { esc, toast } from './ui.js';
 import { levelOf, badgeHtml } from './levels.js';
+import { inviteText, parseInvite } from './roomCrypto.js';
 import { friendQrSvg, parseFriendCode, startScanner, scanImageFile, compressPhoto } from './qr.js';
 
 const $ = (id) => document.getElementById(id);
 const PAGE = 20;
+// Where Google / Facebook send the user back to; must be allowed in
+// Supabase > Authentication > URL Configuration
+const APP_REDIRECT = 'com.evband.gps://auth';
+const PROVIDERS = ['google', 'facebook'];
 
 /**
  * Community: optional login, friends by QR, chat and a photo feed.
  * The rest of the app never depends on it: with no server or no login it
  * only shows an invitation to sign in.
  */
-export function initSocial({ openPage, closePage, getProfile, getLastPosition, onAuth }) {
+export function initSocial({ openPage, closePage, getProfile, getLastPosition, joinRoom, setLocalName, onAuth }) {
   // A dev server can point at a test backend without touching config.js
   const dev = import.meta.env.DEV ? JSON.parse(localStorage.getItem('evband_dev_server') || 'null') : null;
   const url = dev?.url || SUPABASE_URL;
   const key = dev?.key || SUPABASE_KEY;
-  const sb = url && key ? createClient(url, key) : null;
+  const sb = url && key ? createClient(url, key, { auth: { flowType: 'pkce' } }) : null;
 
   let user = null;
   let me = null; // my profiles row
@@ -83,7 +90,12 @@ export function initSocial({ openPage, closePage, getProfile, getLastPosition, o
     const { data } = await sb.from('profiles').select('*').eq('id', uid).maybeSingle();
     if (user?.id !== uid) return;
     me = data;
-    if (me) await syncProfile();
+    if (me) {
+      // First login on this phone: take the account's name instead of the default
+      const local = getProfile().name;
+      if (local === 'Rider' && me.name !== 'Rider') setLocalName(me.name);
+      await syncProfile();
+    }
     renderAll();
   }
 
@@ -140,6 +152,63 @@ export function initSocial({ openPage, closePage, getProfile, getLastPosition, o
     toast('Đã đăng nhập');
   }
 
+  // ---------- Google / Facebook ----------
+  /** Show only the buttons that are switched on in Supabase, so turning one on needs no new build. */
+  async function showProviders() {
+    const box = $('auth-social');
+    if (!sb || !box.classList.contains('hidden')) return;
+    try {
+      const res = await fetch(`${url}/auth/v1/settings`, { headers: { apikey: key } });
+      const { external } = await res.json();
+      let any = false;
+      box.querySelectorAll('[data-provider]').forEach((btn) => {
+        const on = PROVIDERS.includes(btn.dataset.provider) && external?.[btn.dataset.provider] === true;
+        btn.classList.toggle('hidden', !on);
+        any = any || on;
+      });
+      box.classList.toggle('hidden', !any);
+    } catch {
+      // Offline: email login reports the network problem itself
+    }
+  }
+
+  async function loginWith(provider) {
+    $('auth-msg').textContent = '';
+    const native = Capacitor.isNativePlatform();
+    const { data, error } = await sb.auth.signInWithOAuth({
+      provider,
+      options: { redirectTo: native ? APP_REDIRECT : window.location.origin, skipBrowserRedirect: true }
+    });
+    if (error || !data?.url) {
+      $('auth-msg').textContent = 'Chưa mở được trang đăng nhập.';
+      return;
+    }
+    // Inside the app Capacitor hands outside links to the system browser,
+    // which Google requires, and this page stays alive behind it
+    window.location.href = data.url;
+  }
+
+  let lastCode = '';
+  async function onAppUrl(link) {
+    if (!link?.startsWith(`${APP_REDIRECT}?`)) return;
+    const params = new URL(link).searchParams;
+    const code = params.get('code');
+    if (!code) {
+      $('auth-msg').textContent = 'Đăng nhập chưa hoàn tất, bạn thử lại nhé.';
+      return;
+    }
+    if (code === lastCode || user) return;
+    lastCode = code;
+    const flowId = params.get('sb_flow_id');
+    const { error } = await sb.auth.exchangeCodeForSession(code, flowId ? { flowId } : undefined);
+    if (error) {
+      $('auth-msg').textContent = 'Đăng nhập chưa thành công, bạn thử lại nhé.';
+      return;
+    }
+    if ($('page-auth').classList.contains('open')) closePage();
+    toast('Đã đăng nhập');
+  }
+
   function setAuthMode(mode) {
     authMode = mode;
     $('auth-title').textContent = mode === 'in' ? 'Đăng nhập' : 'Tạo tài khoản';
@@ -153,6 +222,7 @@ export function initSocial({ openPage, closePage, getProfile, getLastPosition, o
     if (user) return false;
     $('auth-msg').textContent = sb ? '' : 'Máy chủ cộng đồng chưa được bật trong bản app này.';
     $('auth-submit').disabled = !sb;
+    showProviders();
     openPage('page-auth');
     return true;
   }
@@ -281,9 +351,42 @@ export function initSocial({ openPage, closePage, getProfile, getLastPosition, o
     const el = document.createElement('div');
     el.className = `bubble${m.sender === user.id ? ' mine' : ''}`;
     el.dataset.mid = m.id;
-    el.innerHTML = `${esc(m.body)}<small>${esc(when(m.created_at))}</small>`;
+    const mine = m.sender === user.id;
+    const room = parseInvite(m.body);
+    const text = room ? `🎙 ${mine ? 'Đã mời vào' : 'Mời bạn vào'} phòng đàm ${room.room}` : m.body;
+    el.innerHTML = `${esc(text)}${room && !mine ? '<button class="join" type="button">Vào phòng</button>' : ''}<small>${esc(when(m.created_at))}</small>`;
+    el.querySelector('.join')?.addEventListener('click', () => joinRoom(room));
     log.appendChild(el);
     log.scrollTop = log.scrollHeight;
+  }
+
+  // ---------- Intercom invitations ----------
+  let inviteRoom = null;
+  async function openInvite(room) {
+    if (needLogin()) return;
+    inviteRoom = room;
+    $('invite-room').textContent = `Phòng ${room.room}${room.password ? ' · có mật khẩu, bạn bè không cần gõ' : ' · không mật khẩu'}`;
+    $('invite-list').innerHTML = '';
+    openPage('page-invite');
+    await loadFriends();
+    const list = friends.filter((f) => f.status === 'friend');
+    $('invite-list').innerHTML = list.length
+      ? list
+          .map(
+            (f) => `<div class="friend-row">${avatar(f.name)}<span><b>${esc(f.name)}</b><small>${esc(f.vehicle || '')}</small></span><button class="chip solid" data-invite="${f.id}" type="button">Mời</button></div>`
+          )
+          .join('')
+      : '<p class="empty-msg">Chưa có bạn nào. Kết bạn bằng mã QR ở tab Cộng đồng nhé.</p>';
+  }
+
+  async function sendInvite(btn) {
+    btn.disabled = true;
+    const ok = await run(
+      sb.from('messages').insert({ recipient: btn.dataset.invite, body: inviteText(inviteRoom) }).select('id').single(),
+      'Chưa mời được.'
+    );
+    btn.disabled = !!ok;
+    if (ok) btn.textContent = 'Đã mời';
   }
 
   async function sendMessage(e) {
@@ -312,7 +415,8 @@ export function initSocial({ openPage, closePage, getProfile, getLastPosition, o
         }
         unread[m.sender] = (unread[m.sender] || 0) + 1;
         renderFriends();
-        toast(`Tin nhắn mới từ ${friends.find((f) => f.id === m.sender)?.name || 'bạn bè'}`);
+        const who = friends.find((f) => f.id === m.sender)?.name || 'Bạn bè';
+        toast(parseInvite(m.body) ? `${who} mời bạn vào phòng đàm` : `Tin nhắn mới từ ${who}`);
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'friendships' }, loadFriends)
       .subscribe();
@@ -536,7 +640,7 @@ export function initSocial({ openPage, closePage, getProfile, getLastPosition, o
   // ---------- Rendering & wiring ----------
   function renderAll() {
     document.body.classList.toggle('logged-in', !!user);
-    $('account-label').textContent = user ? user.email : 'Đăng nhập / Đăng ký';
+    $('account-label').textContent = user ? user.email || me?.name || 'Đã đăng nhập' : 'Đăng nhập / Đăng ký';
     $('row-logout').classList.toggle('hidden', !user);
     if (!user) $('feed').innerHTML = '';
     renderFriends();
@@ -544,13 +648,17 @@ export function initSocial({ openPage, closePage, getProfile, getLastPosition, o
   }
 
   function openAccount() {
-    if (user) toast(`Đang đăng nhập: ${user.email}`);
+    if (user) toast(`Đang đăng nhập: ${user.email || me?.name || ''}`);
     else needLogin();
   }
 
   ['feed-login', 'row-account', 'set-account'].forEach((id) => $(id).addEventListener('click', openAccount));
   $('row-logout').addEventListener('click', signOut);
   $('auth-form').addEventListener('submit', submitAuth);
+  $('auth-social').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-provider]');
+    if (btn && sb) loginWith(btn.dataset.provider);
+  });
   $('auth-switch').addEventListener('click', () => {
     $('auth-msg').textContent = '';
     setAuthMode(authMode === 'in' ? 'up' : 'in');
@@ -586,6 +694,10 @@ export function initSocial({ openPage, closePage, getProfile, getLastPosition, o
     else openChat(t.dataset.chat);
   });
   $('chat-form').addEventListener('submit', sendMessage);
+  $('invite-list').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-invite]');
+    if (btn) sendInvite(btn);
+  });
   $('chat-unfriend').addEventListener('click', () => {
     const f = chatWith;
     if (!f || !isFriend(f.id) || !window.confirm(`Hủy kết bạn với ${f.name}?`)) return;
@@ -628,10 +740,16 @@ export function initSocial({ openPage, closePage, getProfile, getLastPosition, o
   if (sb) {
     // Never await Supabase calls inside this callback: it holds the auth lock
     sb.auth.onAuthStateChange((_event, session) => setTimeout(() => setSession(session), 0));
+    if (Capacitor.isNativePlatform()) {
+      App.addListener('appUrlOpen', ({ url: link }) => onAppUrl(link));
+      // The app may have been closed while the user was in the browser
+      App.getLaunchUrl().then((r) => onAppUrl(r?.url));
+    }
   }
 
   return {
     syncProfile,
+    openInvite,
     loadOdoRank,
     isLoggedIn: () => !!user,
     /** Called whenever full-screen pages open or close. */

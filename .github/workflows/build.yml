@@ -31,27 +31,28 @@ jobs:
           npm run build
           npx cap sync android
 
-      - name: Cache Android Debug Keystore (consistent signature)
-        uses: actions/cache@v4
-        with:
-          path: ~/.android/debug.keystore
-          key: android-debug-keystore-evband-v1
-
-      - name: Ensure Android Debug Keystore exists
+      # One permanent signing key, kept in the repository secrets: with any other
+      # key phones refuse to update the app, so stop rather than build one.
+      - name: Restore signing key
+        env:
+          KEYSTORE_B64: ${{ secrets.EVBAND_KEYSTORE_B64 }}
         run: |
-          mkdir -p ~/.android
-          if [ ! -f ~/.android/debug.keystore ]; then
-            keytool -genkey -v -keystore ~/.android/debug.keystore \
-              -storepass android -alias androiddebugkey -keypass android \
-              -keyalg RSA -keysize 2048 -validity 10000 \
-              -dname "CN=EVband Debug,O=EVband,C=VN"
+          if [ -z "$KEYSTORE_B64" ]; then
+            echo "::error::Missing secret EVBAND_KEYSTORE_B64: this APK could not update the installed app."
+            exit 1
           fi
+          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/evband.keystore"
 
       - name: Build Debug APK
+        env:
+          EVBAND_KEYSTORE: ${{ runner.temp }}/evband.keystore
+          EVBAND_KEYSTORE_PASSWORD: ${{ secrets.EVBAND_KEYSTORE_PASSWORD }}
         run: |
           chmod +x android/gradlew
           cd android
           ./gradlew assembleDebug
+          # Same fingerprint in every build = updates install
+          "$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner" verify --print-certs app/build/outputs/apk/debug/app-debug.apk
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
@@ -98,7 +99,7 @@ jobs:
             -configuration Release \
             -sdk iphoneos \
             -derivedDataPath ../build \
-            IPHONEOS_DEPLOYMENT_TARGET=14.0 \
+            CURRENT_PROJECT_VERSION=${{ github.run_number }} IPHONEOS_DEPLOYMENT_TARGET=14.0 \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_STYLE=Manual \

@@ -18,6 +18,7 @@ import { initGearShop } from './gearShop.js';
 import { esc, toast } from './ui.js';
 import { levelOf, badgeHtml, renderLevels } from './levels.js';
 import { initSocial } from './social.js';
+import { randomCode } from './roomCrypto.js';
 
 const ScreenAwake = registerPlugin('ScreenAwake');
 
@@ -93,6 +94,7 @@ const tabModePrimary = $('tab-mode-primary');
 const tabModeBackup = $('tab-mode-backup');
 const pttNicknameInput = $('ptt-nickname');
 const pttRoomInput = $('ptt-room');
+const pttPassInput = $('ptt-pass');
 const pttBackupBox = $('ptt-backup-box');
 const pttLanIpInput = $('ptt-lan-ip');
 const btnLanHost = $('btn-lan-host');
@@ -216,6 +218,18 @@ let rankToken = 0;
 let lanHostRunning = false;
 
 const intercom = createIntercomManager({
+  onAudioChange: ({ mic, speaker }) => {
+    const set = (id, on, live, label) => {
+      const btn = $(id);
+      btn.classList.toggle('off', !on);
+      btn.classList.toggle('live', live);
+      btn.setAttribute('aria-pressed', String(on));
+      btn.querySelector('span').textContent = `${label} ${on ? 'bật' : 'tắt'}`;
+    };
+    set('btn-mic', mic, mic, 'Mic');
+    set('btn-speaker', speaker, false, 'Loa');
+    if (!btnPttTalk.classList.contains('talking')) pttTalkLabel.textContent = mic ? 'Mic đang mở' : 'Giữ để nói';
+  },
   onStatusChange: ({ state: connState, label }) => {
     pttStatusPill.textContent = label;
     pttStatusPill.className = `ptt-status ${connState}`;
@@ -223,6 +237,11 @@ const intercom = createIntercomManager({
     const isConnected = connState === 'connected';
     if (!isConnected) endTalk();
     btnPttTalk.disabled = !isConnected;
+    $('btn-mic').disabled = !isConnected;
+    // Changing the room only makes sense before entering it
+    [pttRoomInput, pttPassInput, $('btn-room-new')].forEach((el) => {
+      el.disabled = connState !== 'offline';
+    });
     btnPttConnect.textContent = connState === 'offline' ? 'Vào phòng' : 'Rời phòng';
     btnPttConnect.classList.toggle('connected', connState !== 'offline');
   },
@@ -267,6 +286,11 @@ social = initSocial({
     totalKm: totalKmOf(loadRides())
   }),
   getLastPosition,
+  joinRoom,
+  setLocalName: (name) => {
+    pttNicknameInput.value = name;
+    pttNicknameInput.dispatchEvent(new Event('input', { bubbles: true }));
+  },
   onAuth: () => refreshStatsAndHistory()
 });
 [inputProfileName, inputVehicleName].forEach((el) => el.addEventListener('change', () => social.syncProfile()));
@@ -1153,6 +1177,7 @@ function initIntercomUI() {
     const saved = JSON.parse(localStorage.getItem(PTT_PREFS_KEY) || '{}');
     if (saved.name) pttNicknameInput.value = saved.name;
     if (saved.room) pttRoomInput.value = saved.room;
+    if (saved.pass) pttPassInput.value = saved.pass;
     if (saved.lanIp) pttLanIpInput.value = saved.lanIp;
     setPttMode(saved.mode === 'backup' ? 'backup' : 'primary');
   } catch {
@@ -1167,6 +1192,7 @@ function initIntercomUI() {
         mode: selectedPttMode,
         name: pttNicknameInput.value,
         room: pttRoomInput.value,
+        pass: pttPassInput.value,
         lanIp: pttLanIpInput.value
       })
     );
@@ -1181,7 +1207,7 @@ function initIntercomUI() {
     inputProfileName.value = pttNicknameInput.value;
     savePrefs();
   });
-  [pttRoomInput, pttLanIpInput].forEach((el) => el.addEventListener('change', savePrefs));
+  [pttRoomInput, pttPassInput, pttLanIpInput].forEach((el) => el.addEventListener('change', savePrefs));
 
   tabModePrimary.addEventListener('click', () => {
     setPttMode('primary');
@@ -1235,10 +1261,27 @@ function initIntercomUI() {
     await intercom.connect({
       selectedMode: selectedPttMode,
       room: pttRoomInput.value,
+      password: pttPassInput.value,
       name: pttNicknameInput.value,
       lanAddress: pttLanIpInput.value
     });
   });
+
+  $('btn-room-new').addEventListener('click', () => {
+    pttRoomInput.value = randomCode(6);
+    pttPassInput.value = randomCode(8);
+    savePrefs();
+    toast('Đã tạo phòng. Bấm Vào phòng rồi mời bạn bè nhé.');
+  });
+  $('btn-room-invite').addEventListener('click', () => {
+    if (selectedPttMode !== 'primary') {
+      toast('Chỉ mời được ở chế độ 4G / Internet.');
+      return;
+    }
+    social.openInvite(intercom.getRoom() || currentRoom());
+  });
+  $('btn-mic').addEventListener('click', () => intercom.setMic(!$('btn-mic').classList.contains('live')));
+  $('btn-speaker').addEventListener('click', () => intercom.setSpeaker($('btn-speaker').classList.contains('off')));
 
   const beginTalk = (e) => {
     e.preventDefault();
@@ -1257,10 +1300,29 @@ function initIntercomUI() {
   btnPttTalk.addEventListener('lostpointercapture', endTalk);
 }
 
+/** Room typed on the intercom tab, cleaned the same way the intercom does. */
+function currentRoom() {
+  return {
+    room: pttRoomInput.value.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '') || 'DEOHAIVAN',
+    password: pttPassInput.value.trim()
+  };
+}
+
+/** Enter a room a friend invited us to. */
+async function joinRoom({ room, password }) {
+  if (btnPttConnect.classList.contains('connected')) await intercom.disconnect();
+  setPttMode('primary');
+  pttRoomInput.value = room;
+  pttPassInput.value = password;
+  while (pageStack.length && pageStack[pageStack.length - 1] !== 'page-cockpit') closePage();
+  switchTab('view-ptt');
+  btnPttConnect.click();
+}
+
 function endTalk() {
   if (!btnPttTalk.classList.contains('talking')) return;
   btnPttTalk.classList.remove('talking');
-  pttTalkLabel.textContent = 'Giữ để nói';
+  pttTalkLabel.textContent = $('btn-mic').classList.contains('live') ? 'Mic đang mở' : 'Giữ để nói';
   intercom.stopPtt();
 }
 

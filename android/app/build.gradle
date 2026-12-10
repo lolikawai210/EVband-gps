@@ -7,7 +7,8 @@ android {
         applicationId "com.evband.gps"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 2
+        // Must grow with every build, or Android refuses to update the app
+        versionCode 1000 + (System.getenv("GITHUB_RUN_NUMBER") ?: "0").toInteger()
         versionName "1.1"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
@@ -16,7 +17,23 @@ android {
             ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    // Updates only install when every build is signed with this same key.
+    // Local builds without it use the machine's own debug key.
+    def releaseKey = System.getenv("EVBAND_KEYSTORE")
+    if (releaseKey) {
+        signingConfigs {
+            evband {
+                storeFile file(releaseKey)
+                storePassword System.getenv("EVBAND_KEYSTORE_PASSWORD")
+                keyAlias "evband"
+                keyPassword System.getenv("EVBAND_KEYSTORE_PASSWORD")
+            }
+        }
+    }
     buildTypes {
+        debug {
+            if (releaseKey) signingConfig signingConfigs.evband
+        }
         release {
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'

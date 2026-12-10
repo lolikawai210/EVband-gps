@@ -17,3 +17,15 @@ Nhóm nhỏ có thể tắt ở **Authentication > Sign In / Providers > Email >
 
 ## Quản lý bài bị báo cáo
 Mở **Table Editor > reports** để xem, rồi xóa bài trong bảng `posts`.
+
+## Đăng nhập Google / Facebook
+Nút chỉ hiện trong app khi bật ở Supabase, không cần build lại. Thay `<MA>` bằng mã project.
+
+**Làm một lần:** **Authentication > URL Configuration > Redirect URLs**, thêm `com.evband.gps://**`
+
+Địa chỉ callback dán vào cả hai bên: `https://<MA>.supabase.co/auth/v1/callback`
+
+- **Google:** Google Cloud Console > *Google Auth Platform*: tạo app, bấm **Publish**, rồi tạo **OAuth client** loại **Web application**, dán callback vào *Authorized redirect URIs*.
+- **Facebook:** developers.facebook.com: tạo app, thêm *Facebook Login*, dán callback vào *Valid OAuth Redirect URIs*, bật quyền `email`, chuyển app sang **Live**.
+
+Dán Client ID và Client Secret vào **Supabase > Authentication > Sign In / Providers**. Không để secret vào code hay gửi qua chat.

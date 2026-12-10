@@ -1,5 +1,6 @@
 import mqtt from 'mqtt';
 import { Capacitor, registerPlugin } from '@capacitor/core';
+import { createRoomCipher } from './roomCrypto.js';
 
 const LanRelay = registerPlugin('LanRelay');
 
@@ -43,6 +44,7 @@ export function createIntercomManager({
   onStatusChange,
   onPeersChange,
   onSpeakingChange,
+  onAudioChange,
   onLog
 }) {
   const clientId = makeClientId();
@@ -50,6 +52,11 @@ export function createIntercomManager({
   let connected = false;
   let roomCode = 'DEOHAIVAN';
   let nickname = 'Rider';
+  let roomPassword = '';
+  let cipher = null; // set when the room has a password
+  let sendQueue = Promise.resolve();
+  let receiveQueue = Promise.resolve();
+  let connectToken = 0;
 
   // Transport handles
   let mqttClient = null;
@@ -62,7 +69,11 @@ export function createIntercomManager({
   let audioCtx = null;
   let isTransmitting = false;
   let mediaRecorder = null;
-  let recordedChunks = [];
+  let rotateTimer = null;
+  let micOpen = false; // hands-free: talking without holding the button
+  let speakerOn = true;
+  const voiceQueue = [];
+  let playingVoice = null;
   let recorderMime = pickRecorderMime();
   let lastPosSentTs = 0;
 
@@ -90,6 +101,7 @@ export function createIntercomManager({
   }
 
   function playBeep(freq = 880, duration = 0.08) {
+    if (!speakerOn) return;
     try {
       unlockAudio();
       if (!audioCtx) return;
@@ -136,11 +148,40 @@ export function createIntercomManager({
       ts: Date.now()
     });
 
-    if (mode === 'primary' && mqttClient && mqttClient.connected) {
-      mqttClient.publish(`evband/v1/${roomCode}/${channel}`, envelope, { qos: 0 });
-    } else if (mode === 'backup' && lanSocket && lanSocket.readyState === WebSocket.OPEN) {
-      lanSocket.send(envelope);
+    if (!cipher) {
+      transmit(`evband/v1/${roomCode}/${channel}`, envelope);
+      return;
     }
+    // Encryption is asynchronous: queue it so packets keep their order
+    const box = cipher;
+    sendQueue = sendQueue
+      .then(() => box.seal(envelope))
+      .then((sealed) => {
+        if (cipher === box) transmit(`evband/v2/${box.topic}/m`, sealed);
+      })
+      .catch(() => {});
+  }
+
+  function transmit(topic, text) {
+    if (mode === 'primary' && mqttClient && mqttClient.connected) {
+      mqttClient.publish(topic, text, { qos: 0 });
+    } else if (mode === 'backup' && lanSocket && lanSocket.readyState === WebSocket.OPEN) {
+      lanSocket.send(text);
+    }
+  }
+
+  function receive(raw) {
+    if (!cipher) {
+      handleEnvelope(raw);
+      return;
+    }
+    const box = cipher;
+    receiveQueue = receiveQueue
+      .then(() => box.open(raw))
+      .then((text) => {
+        if (cipher === box) handleEnvelope(text);
+      })
+      .catch(() => {}); // not for this room, or wrong password
   }
 
   function handleEnvelope(raw) {
@@ -282,6 +323,7 @@ export function createIntercomManager({
         const audio = document.createElement('audio');
         audio.autoplay = true;
         audio.playsInline = true;
+        audio.muted = !speakerOn;
         document.body.appendChild(audio);
         peer.audioEl = audio;
       }
@@ -342,48 +384,74 @@ export function createIntercomManager({
     }
   }
 
+  // Bursts from an open mic arrive back to back: play them one after another
   function playVoiceBurst(senderName, payload) {
-    if (!payload || !payload.data) return;
-    try {
-      unlockAudio();
-      if (onSpeakingChange) onSpeakingChange(senderName);
-      playBeep(960, 0.05);
-      const mime = payload.mime || 'audio/webm';
-      const audio = new Audio(`data:${mime};base64,${payload.data}`);
-      audio.onended = () => {
-        playBeep(660, 0.05);
-        if (onSpeakingChange) onSpeakingChange(null);
-      };
-      audio.onerror = () => {
-        if (onSpeakingChange) onSpeakingChange(null);
-      };
-      audio.play().catch(() => {
-        if (onSpeakingChange) onSpeakingChange(null);
-      });
-    } catch {
+    if (!payload || !payload.data || !speakerOn) return;
+    voiceQueue.push({ senderName, payload });
+    if (voiceQueue.length > 8) voiceQueue.shift();
+    if (!playingVoice) playNextVoice();
+  }
+
+  function playNextVoice() {
+    const item = voiceQueue.shift();
+    if (!item) {
+      playingVoice = null;
       if (onSpeakingChange) onSpeakingChange(null);
+      return;
     }
+    unlockAudio();
+    if (onSpeakingChange) onSpeakingChange(item.senderName);
+    const audio = new Audio(`data:${item.payload.mime || 'audio/webm'};base64,${item.payload.data}`);
+    playingVoice = audio;
+    audio.muted = !speakerOn;
+    const done = () => {
+      if (playingVoice === audio) playNextVoice();
+    };
+    audio.onended = done;
+    audio.onerror = done;
+    audio.play().catch(done);
   }
 
   async function connect({
     selectedMode,
     room,
     name,
+    password,
     brokerUrl,
     lanAddress
   }) {
     await disconnect();
+    const token = ++connectToken;
     unlockAudio();
 
     mode = selectedMode;
     roomCode = (room || 'DEOHAIVAN').trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '') || 'DEOHAIVAN';
     nickname = (name || 'Rider').trim().slice(0, 18) || 'Rider';
 
+    roomPassword = (password || '').trim().slice(0, 32);
+    if (roomPassword) {
+      onStatusChange({ state: 'connecting', label: 'Đang mở khóa phòng...', mode });
+      try {
+        const box = await createRoomCipher(roomCode, roomPassword);
+        if (token !== connectToken) return;
+        cipher = box;
+      } catch (err) {
+        if (token !== connectToken) return;
+        log(err.message);
+        onStatusChange({ state: 'offline', label: 'Chưa kết nối đàm', mode });
+        return;
+      }
+    }
+
     // Pre-request microphone permission on connect so PTT press is instant
     try {
       await ensureMicStream();
     } catch (err) {
       log(`Cảnh báo Mic: ${err.message} (chỉ nghe được)`);
+    }
+    if (token !== connectToken) {
+      if (!connected) releaseMic();
+      return;
     }
 
     if (mode === 'primary') {
@@ -402,14 +470,14 @@ export function createIntercomManager({
       client.on('connect', () => {
         if (mqttClient !== client) return;
         connected = true;
-        client.subscribe(`evband/v1/${roomCode}/#`);
+        client.subscribe(cipher ? `evband/v2/${cipher.topic}/#` : `evband/v1/${roomCode}/#`);
         onStatusChange({ state: 'connected', label: `Online 4G • Phòng ${roomCode}`, mode });
         sendPacket('hello', { name: nickname });
         log(`Đã vào phòng 4G "${roomCode}"`);
       });
 
       client.on('message', (_topic, payloadBuf) => {
-        if (mqttClient === client) handleEnvelope(payloadBuf.toString());
+        if (mqttClient === client) receive(payloadBuf.toString());
       });
 
       client.on('error', (err) => {
@@ -451,7 +519,7 @@ export function createIntercomManager({
 
       socket.onmessage = (e) => {
         if (lanSocket !== socket) return;
-        handleEnvelope(e.data);
+        receive(e.data);
       };
 
       socket.onerror = () => {
@@ -484,14 +552,27 @@ export function createIntercomManager({
     }, 5000);
   }
 
+  function releaseMic() {
+    localStream?.getTracks().forEach((t) => t.stop());
+    localStream = null;
+  }
+
   async function disconnect() {
-    if (connected) {
-      try {
-        sendPacket('bye', {});
-      } catch {}
-    }
+    connectToken += 1;
+    const wasConnected = connected;
     connected = false;
     isTransmitting = false;
+    micOpen = false;
+    emitAudio();
+    dropRecorder();
+    voiceQueue.length = 0;
+    playingVoice?.pause();
+    playingVoice = null;
+    if (wasConnected) {
+      sendPacket('bye', {});
+      await sendQueue; // let an encrypted goodbye leave first
+    }
+    cipher = null;
 
     if (heartbeatTimer) {
       clearInterval(heartbeatTimer);
@@ -514,17 +595,7 @@ export function createIntercomManager({
       lanSocket = null;
     }
 
-    if (mediaRecorder && mediaRecorder.state !== 'inactive') {
-      try {
-        mediaRecorder.stop();
-      } catch {}
-    }
-    mediaRecorder = null;
-    if (localStream) {
-      // Release the microphone when not in a room
-      localStream.getTracks().forEach((t) => t.stop());
-      localStream = null;
-    }
+    releaseMic();
     if (onSpeakingChange) onSpeakingChange(null);
 
     for (const id of Array.from(peers.keys())) {
@@ -533,77 +604,124 @@ export function createIntercomManager({
     onStatusChange({ state: 'offline', label: 'Chưa kết nối đàm', mode });
   }
 
-  async function startPtt() {
-    if (!connected || isTransmitting) return;
+  async function beginTalk() {
+    if (!connected) return false;
+    if (isTransmitting) return true;
     unlockAudio();
     isTransmitting = true;
     playBeep(1040, 0.05);
-
     try {
       const stream = await ensureMicStream();
-      // Button was released while waiting for the mic: never leave it open
-      if (!isTransmitting) return;
-      const hasRtcPeer = Array.from(peers.values()).some((p) => p.rtcState === 'connected');
-
-      // Enable real-time WebRTC mic track for connected peers
+      // Released while waiting for the mic: never leave it open
+      if (!isTransmitting) return false;
       stream.getAudioTracks().forEach((t) => {
         t.enabled = true;
       });
       sendPacket('ptt-state', { active: true });
-
-      // If any peer isn't WebRTC-connected (e.g. strict 4G CGNAT), also capture voice burst fallback
-      const allRtcReady = peers.size > 0 && Array.from(peers.values()).every((p) => p.rtcState === 'connected');
-      if ((!hasRtcPeer || !allRtcReady) && typeof MediaRecorder !== 'undefined') {
-        recordedChunks = [];
-        mediaRecorder = recorderMime
-          ? new MediaRecorder(stream, { mimeType: recorderMime, audioBitsPerSecond: 16000 })
-          : new MediaRecorder(stream);
-        mediaRecorder.ondataavailable = (e) => {
-          if (e.data && e.data.size > 0) recordedChunks.push(e.data);
-        };
-        mediaRecorder.start();
-      }
+      startRecorder();
+      clearInterval(rotateTimer);
+      rotateTimer = setInterval(() => {
+        finishRecorder();
+        startRecorder();
+      }, 6000);
+      return true;
     } catch (err) {
       isTransmitting = false;
-      log(`Lỗi Mic PTT: ${err.message}`);
+      log(`Lỗi mic: ${err.message}`);
+      return false;
     }
   }
 
-  function stopPtt() {
+  function endTalk() {
     if (!isTransmitting) return;
     isTransmitting = false;
-
-    if (localStream) {
-      localStream.getAudioTracks().forEach((t) => {
-        t.enabled = false;
-      });
-    }
-    if (connected) {
-      sendPacket('ptt-state', { active: false });
-    }
+    clearInterval(rotateTimer);
+    finishRecorder();
+    localStream?.getAudioTracks().forEach((t) => {
+      t.enabled = false;
+    });
+    if (connected) sendPacket('ptt-state', { active: false });
     playBeep(620, 0.05);
+  }
 
-    if (mediaRecorder && mediaRecorder.state !== 'inactive') {
-      const rec = mediaRecorder;
-      mediaRecorder = null;
-      rec.onstop = async () => {
-        if (!recordedChunks.length || !connected) return;
-        const blob = new Blob(recordedChunks, { type: rec.mimeType || recorderMime || 'audio/webm' });
-        recordedChunks = [];
-        if (blob.size < 400 || blob.size > 180000) return;
-        const buf = await blob.arrayBuffer();
-        sendPacket('voice', {
-          mime: blob.type,
-          data: arrayBufferToBase64(buf),
-          skip: Array.from(peers.values())
-            .filter((p) => p.rtcState === 'connected')
-            .map((p) => p.id)
-        });
-      };
-      try {
-        rec.stop();
-      } catch {}
+  // Recorded bursts reach riders a live call cannot (strict 4G networks).
+  // Cut into short pieces so long talk is neither delayed nor too big.
+  function startRecorder() {
+    const list = Array.from(peers.values());
+    const everyoneLive = list.length > 0 && list.every((p) => p.rtcState === 'connected');
+    if (everyoneLive || !localStream || typeof MediaRecorder === 'undefined') return;
+    const chunks = [];
+    const rec = recorderMime
+      ? new MediaRecorder(localStream, { mimeType: recorderMime, audioBitsPerSecond: 16000 })
+      : new MediaRecorder(localStream);
+    rec.ondataavailable = (e) => {
+      if (e.data && e.data.size > 0) chunks.push(e.data);
+    };
+    rec.onstop = async () => {
+      if (!chunks.length || !connected || rec.dropped) return;
+      const blob = new Blob(chunks, { type: rec.mimeType || recorderMime || 'audio/webm' });
+      if (blob.size < 400 || blob.size > 180000) return;
+      const buf = await blob.arrayBuffer();
+      sendPacket('voice', {
+        mime: blob.type,
+        data: arrayBufferToBase64(buf),
+        skip: Array.from(peers.values())
+          .filter((p) => p.rtcState === 'connected')
+          .map((p) => p.id)
+      });
+    };
+    rec.start();
+    mediaRecorder = rec;
+  }
+
+  function finishRecorder() {
+    const rec = mediaRecorder;
+    mediaRecorder = null;
+    if (rec && rec.state !== 'inactive') rec.stop();
+  }
+
+  function dropRecorder() {
+    clearInterval(rotateTimer);
+    if (mediaRecorder) mediaRecorder.dropped = true;
+    finishRecorder();
+  }
+
+  function emitAudio() {
+    if (onAudioChange) onAudioChange({ mic: micOpen, speaker: speakerOn });
+  }
+
+  // Hold-to-talk button; does nothing while the mic is switched on
+  async function startPtt() {
+    if (!micOpen) await beginTalk();
+  }
+
+  function stopPtt() {
+    if (!micOpen) endTalk();
+  }
+
+  async function setMic(on) {
+    if (on && !connected) return;
+    micOpen = on;
+    emitAudio();
+    if (!on) {
+      endTalk();
+      return;
     }
+    const ok = await beginTalk();
+    if (!ok && micOpen) {
+      micOpen = false;
+      emitAudio();
+    }
+  }
+
+  function setSpeaker(on) {
+    speakerOn = on;
+    if (!on) voiceQueue.length = 0;
+    if (playingVoice) playingVoice.muted = !on;
+    for (const peer of peers.values()) {
+      if (peer.audioEl) peer.audioEl.muted = !on;
+    }
+    emitAudio();
   }
 
   function publishPosition({ lat, lon, speed, lean }) {
@@ -645,6 +763,9 @@ export function createIntercomManager({
     startLanHost,
     stopLanHost,
     testSpeakerBeep,
+    setMic,
+    setSpeaker,
+    getRoom: () => (connected ? { room: roomCode, password: roomPassword } : null),
     isConnected: () => connected,
     getMode: () => mode
   };
