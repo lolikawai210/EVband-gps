@@ -1,6 +1,7 @@
 {
   "name": "motoband-gps",
   "version": "1.0.0",
+  "license": "MIT",
   "description": "MotoBand-style GPS Speedometer, Lean Angle & Route Tracker built with Capacitor (Cordova-style)",
   "private": true,
   "type": "module",
