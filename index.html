@@ -3,111 +3,177 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <meta name="theme-color" content="#090c12" />
-  <title>MotoBand GPS - Đồng hồ Moto</title>
+  <meta name="theme-color" content="#0c0d10" />
+  <title>EVband GPS - Đồng hồ Moto</title>
 </head>
 <body>
   <div id="app" class="app-shell">
-    <!-- Top Header / Status Bar -->
-    <header class="top-bar">
-      <div class="brand">
-        <span class="brand-dot"></span>
-        <span class="brand-text">MOTOBAND <small>GPS</small></span>
-      </div>
-
-      <div class="status-pills">
-        <div id="gps-badge" class="pill pill-gps offline" title="Độ chính xác GPS">
-          <span class="gps-dot"></span>
-          <span id="gps-text">GPS: Chờ</span>
+    <!-- TAB 1: RIDE HOME (MotoBand Style) -->
+    <section id="view-ride" class="tab-view active">
+      <header class="home-header">
+        <div>
+          <div class="home-title">EVBAND <small>RIDE</small></div>
+          <div class="home-sub">Theo dõi hành trình &amp; bộ đàm đoàn</div>
         </div>
-        <button id="btn-demo" class="pill pill-btn" type="button" title="Chạy thử mô phỏng không cần ra đường">
-          Demo
+        <button id="btn-home-demo" class="pill pill-btn" type="button">Demo Đèo</button>
+      </header>
+
+      <!-- Total ODO Card -->
+      <div class="card odo-card">
+        <div class="odo-top">
+          <div>
+            <span class="odo-label">TỔNG QUÃNG ĐƯỜNG</span>
+            <div class="odo-km"><span id="home-total-km">0.0</span> <small>km</small></div>
+          </div>
+          <div class="vehicle-chip">
+            <span id="home-level-badge" class="lvl-badge">LV 1</span>
+            <input id="input-vehicle-name" class="vehicle-input" type="text" maxlength="20" value="Yadea E3" aria-label="Tên xe" />
+          </div>
+        </div>
+        <div class="odo-progress-bar">
+          <div id="home-level-fill" class="odo-progress-fill" style="width: 10%"></div>
+        </div>
+      </div>
+
+      <!-- Primary Action Tiles (Voice Room & GO) -->
+      <div class="home-tiles">
+        <button id="tile-open-ptt" class="action-tile dark" type="button">
+          <span class="tile-sub">Kênh thoại đoàn</span>
+          <strong class="tile-main">Tạo / Vào phòng</strong>
+          <span id="tile-ptt-state" class="tile-hint">4G Chính &amp; Wi-Fi LAN</span>
         </button>
-        <button id="btn-hud" class="pill pill-btn" type="button" title="Chế độ phản chiếu kính (HUD)">
-          HUD
-        </button>
-        <button id="btn-history" class="pill pill-btn" type="button" title="Lịch sử chuyến đi">
-          Lịch sử
+        <button id="tile-go-ride" class="action-tile go" type="button">
+          <span class="tile-go-text">GO</span>
+          <span class="tile-sub">Ghi lại hành trình</span>
         </button>
       </div>
-    </header>
 
-    <!-- Main Cockpit Content -->
-    <main id="cockpit" class="cockpit">
-      <!-- Speedometer Gauge Card -->
-      <section class="card gauge-card">
+      <!-- Tool Settings Card (giống ảnh 工具设置) -->
+      <div class="card settings-card">
+        <div class="card-head">
+          <span class="card-title">CÀI ĐẶT CÔNG CỤ</span>
+        </div>
+
+        <label class="setting-row">
+          <div>
+            <strong>Tự tạm dừng (Auto-Pause)</strong>
+            <small>Chỉ tính thời gian chạy khi xe di chuyển ≥ 2 km/h</small>
+          </div>
+          <input id="chk-autopause" type="checkbox" checked />
+        </label>
+
+        <label class="setting-row">
+          <div>
+            <strong>Giữ sáng màn hình</strong>
+            <small>Không tự tắt màn hình khi gắn điện thoại trên xe</small>
+          </div>
+          <input id="chk-wakelock" type="checkbox" checked />
+        </label>
+
+        <div class="setting-row">
+          <div>
+            <strong>Kiểu bản đồ</strong>
+            <small>Đổi nguồn bản đồ nếu khu vực bị lỗi tải ô</small>
+          </div>
+          <select id="select-map-style" class="setting-select">
+            <option value="street">Đường phố (Carto)</option>
+            <option value="dark">Nền tối (Dark)</option>
+            <option value="satellite">Vệ tinh (Esri)</option>
+            <option value="osm">OpenStreetMap</option>
+          </select>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 2: COCKPIT (Yellow Speedometer + Live Map) -->
+    <section id="view-cockpit" class="tab-view">
+      <!-- Top Minimal Cockpit Bar -->
+      <header class="cockpit-top">
+        <div id="gps-badge" class="gps-bars offline" title="Tín hiệu GPS">
+          <span class="gps-label">GPS</span>
+          <i class="bar b1"></i>
+          <i class="bar b2"></i>
+          <i class="bar b3"></i>
+          <span id="gps-text" class="gps-acc">--</span>
+        </div>
+
+        <div id="cockpit-vehicle" class="cockpit-vehicle">Yadea E3</div>
+
+        <div class="cockpit-top-actions">
+          <button id="btn-demo" class="mini-btn" type="button">Demo</button>
+          <button id="btn-hud" class="mini-btn" type="button">HUD</button>
+        </div>
+      </header>
+
+      <!-- Main Yellow Speedometer Arc -->
+      <div class="cockpit-hero">
         <div class="gauge-wrapper">
           <svg class="speed-svg" viewBox="0 0 260 190" aria-label="Đồng hồ tốc độ">
             <defs>
               <linearGradient id="speedGradient" x1="0%" y1="100%" x2="100%" y2="0%">
-                <stop offset="0%" stop-color="#00e5ff" />
-                <stop offset="55%" stop-color="#38ef7d" />
-                <stop offset="80%" stop-color="#ffb300" />
+                <stop offset="0%" stop-color="#ffd400" />
+                <stop offset="70%" stop-color="#ff9800" />
                 <stop offset="100%" stop-color="#ff3d57" />
               </linearGradient>
-              <filter id="glow">
-                <feGaussianBlur stdDeviation="3" result="coloredBlur" />
-                <feMerge>
-                  <feMergeNode in="coloredBlur" />
-                  <feMergeNode in="SourceGraphic" />
-                </feMerge>
-              </filter>
             </defs>
-
-            <!-- Background Track Arc (240 deg sweep from 150deg to 390deg) -->
-            <path
-              id="gauge-track"
-              class="gauge-track"
-              d=""
-              fill="none"
-              stroke-width="14"
-              stroke-linecap="round"
-            />
-
-            <!-- Tick Marks -->
+            <path id="gauge-track" class="gauge-track" d="" fill="none" stroke-width="12" stroke-linecap="round" />
             <g id="gauge-ticks" class="gauge-ticks"></g>
-
-            <!-- Active Speed Arc -->
-            <path
-              id="gauge-fill"
-              class="gauge-fill"
-              d=""
-              fill="none"
-              stroke="url(#speedGradient)"
-              stroke-width="14"
-              stroke-linecap="round"
-              filter="url(#glow)"
-            />
+            <path id="gauge-fill" class="gauge-fill" d="" fill="none" stroke="url(#speedGradient)" stroke-width="12" stroke-linecap="round" />
           </svg>
 
           <div class="speed-readout">
             <span id="ride-state-badge" class="ride-state ready">SẴN SÀNG</span>
-            <div id="speed-value" class="speed-number">0</div>
+            <div id="speed-value" class="speed-number yellow">0</div>
             <div class="speed-unit">km/h</div>
           </div>
         </div>
 
-        <!-- 0-60 & 0-100 Drag Timer Strip -->
-        <div class="drag-strip">
-          <div class="drag-item">
-            <span class="drag-label">0–60 km/h</span>
-            <strong id="time-0-60" class="drag-val">--.- s</strong>
+        <div id="stat-duration" class="cockpit-clock">00:00:00</div>
+
+        <!-- 3 Core Metrics (Max, Distance, Altitude) -->
+        <div class="cockpit-3metrics">
+          <div>
+            <strong id="stat-max-speed">0</strong>
+            <span>Cực tốc km/h</span>
           </div>
-          <div class="drag-divider"></div>
-          <div class="drag-item">
-            <span class="drag-label">0–100 km/h</span>
-            <strong id="time-0-100" class="drag-val">--.- s</strong>
+          <div>
+            <strong id="stat-distance">0.00</strong>
+            <span>Quãng đường km</span>
           </div>
-          <div class="drag-divider"></div>
-          <div class="drag-item">
-            <span class="drag-label">Tăng tốc</span>
-            <strong id="drag-status" class="drag-status">Chờ dừng</strong>
+          <div>
+            <strong id="stat-altitude">--</strong>
+            <span>Độ cao m</span>
           </div>
         </div>
-      </section>
+      </div>
 
-      <!-- Lean Angle Card (Góc nghiêng vào cua) -->
-      <section class="card lean-card">
+      <!-- Compact Secondary Strip: Avg + 0-60 / 0-100 / 0-400m -->
+      <div class="card drag-card">
+        <div class="drag-strip">
+          <div class="drag-item">
+            <span class="drag-label">TB</span>
+            <strong id="stat-avg-speed" class="drag-val">0 km/h</strong>
+          </div>
+          <div class="drag-divider"></div>
+          <div class="drag-item">
+            <span class="drag-label">0–60</span>
+            <strong id="time-0-60" class="drag-val">--</strong>
+          </div>
+          <div class="drag-divider"></div>
+          <div class="drag-item">
+            <span class="drag-label">0–100</span>
+            <strong id="time-0-100" class="drag-val">--</strong>
+          </div>
+          <div class="drag-divider"></div>
+          <div class="drag-item">
+            <span class="drag-label">0–400m</span>
+            <strong id="time-0-400" class="drag-val">--</strong>
+          </div>
+        </div>
+      </div>
+
+      <!-- Lean Angle Compact Card -->
+      <div class="card lean-card">
         <div class="card-head">
           <span class="card-title">GÓC NGHIÊNG (LEAN ANGLE)</span>
           <div class="lean-actions">
@@ -115,13 +181,11 @@
             <button id="btn-calibrate" class="mini-btn" type="button">Đặt 0°</button>
           </div>
         </div>
-
         <div class="lean-body">
           <div class="lean-side">
             <span class="lean-dir">TRÁI MAX</span>
             <strong id="lean-max-left" class="lean-num">0°</strong>
           </div>
-
           <div class="lean-meter">
             <div class="lean-horizon-bg">
               <div class="lean-center-mark"></div>
@@ -129,53 +193,50 @@
             </div>
             <div id="lean-current" class="lean-current">0°</div>
           </div>
-
           <div class="lean-side right">
             <span class="lean-dir">PHẢI MAX</span>
             <strong id="lean-max-right" class="lean-num">0°</strong>
           </div>
         </div>
-      </section>
+      </div>
 
-      <!-- Telemetry Stats Grid -->
-      <section class="stats-grid">
-        <div class="stat-box">
-          <span class="stat-label">MAX SPEED</span>
-          <div class="stat-value"><span id="stat-max-speed">0</span> <small>km/h</small></div>
-        </div>
-        <div class="stat-box">
-          <span class="stat-label">AVG SPEED</span>
-          <div class="stat-value"><span id="stat-avg-speed">0</span> <small>km/h</small></div>
-        </div>
-        <div class="stat-box">
-          <span class="stat-label">QUÃNG ĐƯỜNG</span>
-          <div class="stat-value"><span id="stat-distance">0.00</span> <small>km</small></div>
-        </div>
-        <div class="stat-box">
-          <span class="stat-label">THỜI GIAN CHẠY</span>
-          <div class="stat-value"><span id="stat-duration">00:00</span></div>
-        </div>
-        <div class="stat-box">
-          <span class="stat-label">ĐỘ CAO</span>
-          <div class="stat-value"><span id="stat-altitude">--</span> <small>m</small></div>
-        </div>
-        <div class="stat-box">
-          <span class="stat-label">ĐIỂM GPS</span>
-          <div class="stat-value"><span id="stat-points">0</span> <small>pts</small></div>
-        </div>
-      </section>
-
-      <!-- Intercom / Walkie-Talkie Card -->
-      <section class="card ptt-card">
+      <!-- Live Map Card -->
+      <div id="map-card" class="card map-card">
         <div class="card-head">
-          <span class="card-title">BỘ ĐÀM &amp; ĐI ĐOÀN</span>
-          <div class="ptt-head-right">
-            <span id="ptt-status-pill" class="ptt-status offline">Chưa kết nối</span>
-            <button id="btn-test-audio" class="mini-btn" type="button">Test Loa</button>
+          <span class="card-title">BẢN ĐỒ LỘ TRÌNH (<span id="stat-points">0</span> pts)</span>
+          <div class="map-actions">
+            <button id="btn-cycle-map" class="mini-btn" type="button">Đổi lớp</button>
+            <button id="btn-follow-map" class="mini-btn active" type="button">Bám xe</button>
+            <button id="btn-expand-map" class="mini-btn" type="button">Phóng to</button>
           </div>
         </div>
+        <div id="map" class="map-container"></div>
+        <div id="map-tile-warn" class="map-warn hidden">Không tải được ô bản đồ — thử bấm "Đổi lớp" hoặc kiểm tra mạng.</div>
+      </div>
 
-        <!-- Mode Selector -->
+      <!-- Cockpit Control Buttons -->
+      <div class="cockpit-controls">
+        <button id="btn-start-pause" class="ctrl-btn primary" type="button">BẮT ĐẦU</button>
+        <button id="btn-finish" class="ctrl-btn danger" type="button" disabled>KẾT THÚC &amp; TỔNG KẾT</button>
+      </div>
+    </section>
+
+    <!-- TAB 3: INTERCOM / PTT -->
+    <section id="view-ptt" class="tab-view">
+      <header class="home-header">
+        <div>
+          <div class="home-title">BỘ ĐÀM <small>ĐOÀN</small></div>
+          <div class="home-sub">Chính (4G nhẹ data) &amp; Dự phòng (Wi-Fi LAN)</div>
+        </div>
+        <button id="btn-test-audio" class="mini-btn" type="button">Test Loa</button>
+      </header>
+
+      <div class="card ptt-card">
+        <div class="card-head">
+          <span class="card-title">TRẠNG THÁI KẾT NỐI</span>
+          <span id="ptt-status-pill" class="ptt-status offline">Chưa kết nối</span>
+        </div>
+
         <div class="ptt-modes" role="tablist" aria-label="Chế độ bộ đàm">
           <button id="tab-mode-primary" class="ptt-mode-btn active" type="button">
             Chế độ Chính (4G)
@@ -187,7 +248,6 @@
           </button>
         </div>
 
-        <!-- Common Identity + Room -->
         <div class="ptt-form-grid">
           <label class="ptt-field">
             <span>Tên xe / Nickname</span>
@@ -199,7 +259,6 @@
           </label>
         </div>
 
-        <!-- Backup LAN Controls (shown in backup mode) -->
         <div id="ptt-backup-box" class="ptt-backup-box hidden">
           <div class="ptt-lan-row">
             <label class="ptt-field flex-1">
@@ -215,58 +274,136 @@
           </div>
         </div>
 
-        <!-- Connect & Teammates -->
         <div class="ptt-connect-row">
           <button id="btn-ptt-connect" class="mini-btn connect-btn" type="button">Kết nối đoàn</button>
           <div id="ptt-peers" class="ptt-peers">Chưa có đồng đội online</div>
         </div>
 
-        <!-- Active Speaker Banner -->
         <div id="ptt-speaker-banner" class="ptt-speaker hidden"></div>
 
-        <!-- Big Hold-To-Talk Button -->
         <button id="btn-ptt-talk" class="ptt-talk-btn" type="button" disabled>
           GIỮ ĐỂ NÓI (PTT)
         </button>
 
         <div id="ptt-log" class="ptt-log">Chọn chế độ Chính (4G) hoặc Dự phòng (Wi-Fi LAN) để đàm.</div>
-      </section>
+      </div>
+    </section>
 
-      <!-- Live Route Map Card -->
-      <section id="map-card" class="card map-card">
-        <div class="card-head">
-          <span class="card-title">BẢN ĐỒ LỘ TRÌNH</span>
-          <div class="map-actions">
-            <button id="btn-follow-map" class="mini-btn active" type="button">Tự bám xe</button>
-            <button id="btn-expand-map" class="mini-btn" type="button">Phóng to</button>
-          </div>
+    <!-- TAB 4: COMMUNITY GEAR RECOMMENDATIONS (Mua sắm đề xuất) -->
+    <section id="view-gear" class="tab-view">
+      <header class="home-header">
+        <div>
+          <div class="home-title">ĐỀ XUẤT <small>ĐỒ CHƠI</small></div>
+          <div class="home-sub">Phụ kiện do anh em chạy xe tự chia sẻ</div>
         </div>
-        <div id="map" class="map-container"></div>
-      </section>
-    </main>
+        <button id="btn-toggle-add-gear" class="mini-btn active" type="button">+ Chia sẻ</button>
+      </header>
 
-    <!-- Bottom Glove-Friendly Controls -->
-    <footer class="bottom-controls">
-      <button id="btn-start-pause" class="ctrl-btn primary" type="button">
-        BẮT ĐẦU CHẠY
+      <div class="gear-toolbar">
+        <input id="gear-search" class="gear-search" type="search" placeholder="Tìm mũ, bộ đàm, giá đỡ, TPMS..." />
+        <div class="gear-cats">
+          <button class="mini-btn gear-cat-btn active" data-cat="Tất cả" type="button">Tất cả</button>
+          <button class="mini-btn gear-cat-btn" data-cat="Phụ kiện xe" type="button">Phụ kiện xe</button>
+          <button class="mini-btn gear-cat-btn" data-cat="Công nghệ" type="button">Công nghệ</button>
+          <button class="mini-btn gear-cat-btn" data-cat="Bảo hộ" type="button">Bảo hộ</button>
+        </div>
+      </div>
+
+      <form id="gear-add-form" class="card gear-form hidden">
+        <div class="card-title">CHIA SẺ MÓN ĐỒ MỚI</div>
+        <input id="gear-in-title" type="text" placeholder="Tên sản phẩm (bắt buộc)" required />
+        <div class="ptt-form-grid">
+          <select id="gear-in-cat">
+            <option value="Phụ kiện xe">Phụ kiện xe</option>
+            <option value="Công nghệ">Công nghệ</option>
+            <option value="Bảo hộ">Bảo hộ</option>
+          </select>
+          <input id="gear-in-price" type="text" placeholder="Giá tham khảo (VD: 350k)" />
+        </div>
+        <div class="ptt-form-grid">
+          <input id="gear-in-author" type="text" placeholder="Tên người chia sẻ" />
+          <input id="gear-in-url" type="url" placeholder="Link Shopee / Lazada..." />
+        </div>
+        <textarea id="gear-in-note" rows="2" placeholder="Đánh giá thực tế sau khi dùng..."></textarea>
+        <button class="ctrl-btn primary" type="submit">Lưu đề xuất</button>
+      </form>
+
+      <div class="gear-share-bar">
+        <button id="btn-share-gear-json" class="mini-btn" type="button">Copy mã chia sẻ</button>
+        <button id="btn-import-gear-json" class="mini-btn" type="button">Nhập mã từ bạn bè</button>
+      </div>
+
+      <div id="gear-list" class="gear-list"></div>
+    </section>
+
+    <!-- TAB 5: PROFILE & HISTORY -->
+    <section id="view-profile" class="tab-view">
+      <header class="home-header">
+        <div>
+          <div id="profile-name" class="home-title">RIDER</div>
+          <div id="profile-vehicle" class="home-sub">Yadea E3 • Thành viên EVband</div>
+        </div>
+      </header>
+
+      <div class="stats-grid profile-stats">
+        <div class="stat-box">
+          <span class="stat-label">TỔNG KM</span>
+          <div class="stat-value"><span id="prof-total-km">0.0</span> <small>km</small></div>
+        </div>
+        <div class="stat-box">
+          <span class="stat-label">SỐ CHUYẾN</span>
+          <div class="stat-value"><span id="prof-total-trips">0</span></div>
+        </div>
+        <div class="stat-box">
+          <span class="stat-label">KỶ LỤC MAX</span>
+          <div class="stat-value"><span id="prof-best-speed">0</span> <small>km/h</small></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <span class="card-title">LỊCH SỬ HÀNH TRÌNH (Bấm để xem tổng kết)</span>
+        </div>
+        <div id="history-list" class="history-list">
+          <p class="empty-msg">Chưa có chuyến đi nào được lưu.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- Bottom 5-Tab Bar (MotoBand Style) -->
+    <nav class="bottom-nav" aria-label="Điều hướng chính">
+      <button class="nav-item active" data-tab="view-ride" type="button">
+        <span class="nav-ico">🏍️</span>
+        <span>Ride</span>
       </button>
-      <button id="btn-finish" class="ctrl-btn danger" type="button" disabled>
-        KẾT THÚC
+      <button class="nav-item" data-tab="view-cockpit" type="button">
+        <span class="nav-ico">⏱️</span>
+        <span>Đồng hồ</span>
       </button>
-    </footer>
+      <button class="nav-item" data-tab="view-ptt" type="button">
+        <span class="nav-ico">🎙️</span>
+        <span>Bộ đàm</span>
+      </button>
+      <button class="nav-item" data-tab="view-gear" type="button">
+        <span class="nav-ico">🛒</span>
+        <span>Đề xuất</span>
+      </button>
+      <button class="nav-item" data-tab="view-profile" type="button">
+        <span class="nav-ico">👤</span>
+        <span>Tôi</span>
+      </button>
+    </nav>
   </div>
 
-  <!-- Ride History Modal -->
-  <div id="history-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="history-title">
-    <div class="modal-backdrop" id="history-backdrop"></div>
-    <div class="modal-panel">
+  <!-- Post-Ride Summary Report Modal (giống ảnh tổng kết MotoBand) -->
+  <div id="summary-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="summary-title">
+    <div class="modal-backdrop" id="summary-backdrop"></div>
+    <div class="modal-panel summary-panel">
       <div class="modal-header">
-        <h2 id="history-title">Lịch sử chuyến đi</h2>
-        <button id="btn-close-history" class="mini-btn" type="button">Đóng</button>
+        <h2 id="summary-title">Tổng kết hành trình</h2>
+        <button id="btn-close-summary" class="mini-btn" type="button">Đóng</button>
       </div>
-      <div id="history-list" class="history-list">
-        <p class="empty-msg">Chưa có chuyến đi nào được lưu.</p>
-      </div>
+      <div id="summary-body" class="summary-body"></div>
     </div>
   </div>
 

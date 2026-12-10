@@ -47,3 +47,34 @@ export function formatDuration(ms) {
   const pad = (n) => String(n).padStart(2, '0');
   return hrs > 0 ? `${pad(hrs)}:${pad(mins)}:${pad(secs)}` : `${pad(mins)}:${pad(secs)}`;
 }
+
+export function formatClockFull(ms) {
+  const totalSec = Math.max(0, Math.floor(ms / 1000));
+  const hrs = Math.floor(totalSec / 3600);
+  const mins = Math.floor((totalSec % 3600) / 60);
+  const secs = totalSec % 60;
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${pad(hrs)}:${pad(mins)}:${pad(secs)}`;
+}
+
+/**
+ * Estimate longitudinal G-force from consecutive speed samples.
+ */
+export function computeGForce(prevKmh, currKmh, dtMs) {
+  if (!dtMs || dtMs < 150) return 0;
+  const dvMps = (currKmh - prevKmh) / 3.6;
+  const dtSec = dtMs / 1000;
+  return dvMps / dtSec / 9.80665;
+}
+
+/**
+ * Compute safety/smoothness riding score (0-100).
+ */
+export function computeRideScore({ harshAccel = 0, harshBrake = 0, maxLean = 0, distanceKm = 0 }) {
+  if (distanceKm < 0.05) return 95;
+  let score = 98;
+  score -= harshAccel * 3;
+  score -= harshBrake * 4;
+  if (maxLean > 40) score -= Math.round((maxLean - 40) * 0.6);
+  return Math.max(40, Math.min(100, score));
+}
