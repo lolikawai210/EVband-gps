@@ -38,6 +38,6 @@ Dự án đã có sẵn file workflow tại `.github/workflows/build.yml`:
 1. Tạo repo trên GitHub và đẩy code lên nhánh `main` (hoặc `master`).
 2. Vào tab **Actions** trên GitHub để xem quá trình build (có thể bấm **Run workflow** để chạy thủ công).
 3. Tải file kết quả trong mục **Artifacts**:
-   - `motoband-android-debug-apk` (`app-debug.apk`): cài trực tiếp lên máy Android để test.
-   - `motoband-ios-unsigned-ipa` (`motoband-unsigned.ipa`): bản iOS chưa ký; dùng công cụ như **Sideloadly** hoặc **AltStore** (ký bằng Apple ID miễn phí, hạn 7 ngày) để cài lên iPhone test. Nếu có tài khoản Apple Developer (99 USD/năm), có thể thêm chứng chỉ `.p12` + `.mobileprovision` vào GitHub Secrets để ký trực tiếp.
+   - `Android-APK` (`app-debug.apk`): cài trực tiếp lên máy Android để test.
+   - `iOS-IPA` (`EVbandGPS.ipa`): đã được ad-hoc sign bằng `ldid -S`, cài trực tiếp qua **TrollStore** hoặc ký lại qua **Sideloadly** / **AltStore** bằng Apple ID để test trên iPhone. Nếu build lỗi, xem log chi tiết trong artifact `iOS-build-log`.
 

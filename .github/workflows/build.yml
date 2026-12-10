@@ -17,6 +17,7 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
+          cache: npm
 
       - name: Setup Java 21
         uses: actions/setup-java@v4
@@ -24,7 +25,7 @@ jobs:
           distribution: temurin
           java-version: 21
 
-      - name: Install dependencies & build web
+      - name: Install dependencies & sync Android
         run: |
           npm install
           npm run build
@@ -39,12 +40,12 @@ jobs:
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: motoband-android-debug-apk
+          name: Android-APK
           path: android/app/build/outputs/apk/debug/app-debug.apk
 
   build-ios:
-    name: Build iOS (Unsigned IPA)
-    runs-on: macos-latest
+    name: Build iOS (TrollStore / IPA)
+    runs-on: macos-15
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -53,6 +54,7 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
+          cache: npm
 
       - name: Install dependencies & sync iOS
         run: |
@@ -60,28 +62,79 @@ jobs:
           npm run build
           npx cap sync ios
 
-      - name: Build unsigned .app
+      - name: Versions
         run: |
+          node -v
+          npm -v
+          xcodebuild -version
+          pod --version
+
+      - name: Build iOS (.app)
+        run: |
+          cd ios/App
+          echo "===== Available schemes ====="
+          xcodebuild -workspace App.xcworkspace -list || true
+
+          set -o pipefail
           xcodebuild \
-            -workspace ios/App/App.xcworkspace \
+            -workspace App.xcworkspace \
             -scheme App \
             -configuration Release \
             -sdk iphoneos \
-            -derivedDataPath ios/build \
+            -derivedDataPath ../build \
+            IPHONEOS_DEPLOYMENT_TARGET=14.0 \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_STYLE=Manual \
+            DEVELOPMENT_TEAM="" \
             CODE_SIGN_IDENTITY="" \
-            build
+            clean build 2>&1 | tee ../xcodebuild.log
 
-      - name: Package unsigned .ipa
-        run: |
-          mkdir -p ios/ipa/Payload
-          cp -r ios/build/Build/Products/Release-iphoneos/App.app ios/ipa/Payload/
-          cd ios/ipa
-          zip -r motoband-unsigned.ipa Payload
-
-      - name: Upload IPA artifact
+      - name: Upload Build Log
+        if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: motoband-ios-unsigned-ipa
-          path: ios/ipa/motoband-unsigned.ipa
+          name: iOS-build-log
+          path: ios/xcodebuild.log
+          if-no-files-found: ignore
+
+      - name: Ad-hoc sign with ldid (TrollStore ready)
+        run: |
+          HOMEBREW_NO_AUTO_UPDATE=1 brew install ldid
+
+          APP=$(find ios/build -name "*.app" | head -1)
+          if [ -z "$APP" ]; then
+            echo "Error: No .app found to sign!"
+            exit 1
+          fi
+
+          EXEC_NAME=$(/usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$APP/Info.plist")
+          echo "App: $APP"
+          echo "Executable: $EXEC_NAME"
+
+          echo "Signing frameworks/dylibs inside: $APP"
+          find "$APP" \( -name "*.framework" -o -name "*.dylib" \) -print | while read -r lib; do
+            ldid -S "$lib"
+          done
+
+          echo "Signing main executable"
+          ldid -S "$APP/$EXEC_NAME"
+
+      - name: Package IPA
+        run: |
+          APP=$(find ios/build -name "*.app" | head -1)
+          if [ -z "$APP" ]; then
+            echo "Error: No .app found!"
+            exit 1
+          fi
+
+          mkdir -p Payload
+          cp -R "$APP" Payload/
+          zip -qry EVbandGPS.ipa Payload
+          echo "Packed EVbandGPS.ipa successfully."
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: iOS-IPA
+          path: EVbandGPS.ipa
