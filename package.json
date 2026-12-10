@@ -16,8 +16,11 @@
     "@capacitor/core": "^7.0.0",
     "@capacitor/geolocation": "^7.0.0",
     "@capacitor/ios": "^7.0.0",
+    "@supabase/supabase-js": "^2.120.0",
+    "jsqr": "^1.4.0",
     "leaflet": "^1.9.4",
-    "mqtt": "^5.17.0"
+    "mqtt": "^5.17.0",
+    "qrcode-generator": "^1.5.2"
   },
   "devDependencies": {
     "@capacitor/cli": "^7.0.0",

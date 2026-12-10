@@ -115,7 +115,7 @@ export function openTripSummary(ride, { getTileLayer, onExportGpx, onExportPng }
         <div><strong>${formatClockFull(ride.durationMs)}</strong><span>Thời gian</span></div>
         <div><strong>${ride.distanceKm}</strong><span>Quãng đường (km)</span></div>
         <div><strong>${ride.avgSpeedKmh}</strong><span>TB (km/h)</span></div>
-        <div><strong >${ride.maxSpeedKmh}</strong><span>Cực tốc (km/h)</span></div>
+        <div><strong >${ride.maxSpeedKmh}</strong><span>Tối đa (km/h)</span></div>
       </div>
     </div>
 
@@ -253,7 +253,7 @@ export function exportTripAsPng(ride) {
     ['THỜI GIAN', formatClockFull(ride.durationMs), '#1f1f1f'],
     ['QUÃNG ĐƯỜNG', `${ride.distanceKm} km`, '#2b8cf0'],
     ['TỐC ĐỘ TB', `${ride.avgSpeedKmh} km/h`, '#2fb67c'],
-    ['CỰC TỐC (MAX)', `${ride.maxSpeedKmh} km/h`, '#e5484d']
+    ['TỐC ĐỘ TỐI ĐA', `${ride.maxSpeedKmh} km/h`, '#e5484d']
   ];
   stats.forEach(([label, val, color], i) => {
     const col = i % 2;

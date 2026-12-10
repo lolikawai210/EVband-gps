@@ -2,7 +2,7 @@ import 'leaflet/dist/leaflet.css';
 import './styles.css';
 import L from 'leaflet';
 import { Geolocation } from '@capacitor/geolocation';
-import { Capacitor } from '@capacitor/core';
+import { Capacitor, registerPlugin } from '@capacitor/core';
 import { initSpeedGauge, updateSpeedGauge } from './gauge.js';
 import {
   haversineKm,
@@ -16,6 +16,10 @@ import { createIntercomManager } from './intercom.js';
 import { openTripSummary, exportTripAsPng, exportTripAsGpx } from './tripSummary.js';
 import { initGearShop } from './gearShop.js';
 import { esc, toast } from './ui.js';
+import { levelOf, badgeHtml, renderLevels } from './levels.js';
+import { initSocial } from './social.js';
+
+const ScreenAwake = registerPlugin('ScreenAwake');
 
 const STORAGE_KEY = 'motoband_rides_v1';
 const PTT_PREFS_KEY = 'motoband_ptt_prefs_v1';
@@ -111,6 +115,7 @@ const state = {
   lastFixTs: 0,
   prevFix: null,
   wakeLock: null,
+  awake: false,
 
   startedAt: null,
   currentSpeedKmh: 0,
@@ -203,9 +208,11 @@ const riderMarker = L.circleMarker([16.0544, 108.2022], {
 const demoSimulator = createDemoSimulator((pos) => handlePosition(pos));
 const teammateMarkers = new Map();
 let selectedPttMode = 'primary';
-let rankKey = 'distanceKm';
+let rankKey = 'odo';
 const pageStack = [];
 let gpsToken = 0;
+let social = null;
+let rankToken = 0;
 let lanHostRunning = false;
 
 const intercom = createIntercomManager({
@@ -251,6 +258,19 @@ initGearShop();
 setupNativeShell();
 refreshStatsAndHistory();
 setInterval(updateMovingClock, 500);
+social = initSocial({
+  openPage,
+  closePage,
+  getProfile: () => ({
+    name: pttNicknameInput.value.trim() || 'Rider',
+    vehicle: settings.vehicle,
+    totalKm: totalKmOf(loadRides())
+  }),
+  getLastPosition,
+  onAuth: () => refreshStatsAndHistory()
+});
+[inputProfileName, inputVehicleName].forEach((el) => el.addEventListener('change', () => social.syncProfile()));
+if (settings.startCockpit) openPage('page-cockpit');
 
 // --- Navigation Tabs ---
 function initTabs() {
@@ -279,8 +299,37 @@ function initTabs() {
     openPage('page-cockpit');
     if (state.status === 'ready') startRide();
   });
-  $('row-history').addEventListener('click', () => switchTab('view-history'));
-  $('row-settings').addEventListener('click', () => openPage('page-settings'));
+  $('row-history').addEventListener('click', () => openPage('page-history'));
+  $('row-settings').addEventListener('click', () => openPage('page-setup'));
+  $('set-tools').addEventListener('click', () => openPage('page-settings'));
+  $('set-clear').addEventListener('click', () => {
+    const n = loadRides().length;
+    if (!n) {
+      toast('Chưa có chuyến nào để xóa.');
+      return;
+    }
+    if (!window.confirm(`Xóa vĩnh viễn ${n} chuyến đi đã lưu? Không khôi phục được.`)) return;
+    saveRides([]);
+    refreshStatsAndHistory();
+    toast('Đã xóa lịch sử.');
+  });
+  const showText = (title, html) => {
+    $('text-title').textContent = title;
+    $('text-body').innerHTML = html;
+    openPage('page-text');
+  };
+  $('set-help').addEventListener('click', () =>
+    showText(
+      'Hướng dẫn',
+      `<h3>Ghi hành trình</h3><p>Bấm <b>GO</b> để bắt đầu. Muốn kết thúc thì bấm tạm dừng, rồi bấm nút đỏ.</p>
+       <h3>Góc nghiêng</h3><p>Gắn máy lên xe, dựng thẳng xe rồi bấm <b>Đặt 0°</b>.</p>
+       <h3>Bộ đàm</h3><p>Cả đoàn nhập cùng một mã phòng rồi bấm <b>Vào phòng</b>.</p>
+       <h3>Kết bạn</h3><p>Mở <b>Tôi &gt; Danh thiếp QR</b> cho bạn bè quét. Người kia phải đồng ý thì mới chat được.</p>`
+    )
+  );
+  $('set-about').addEventListener('click', () =>
+    showText('Giới thiệu', '<p><b>EVband</b></p><p>Đồng hồ GPS, ghi hành trình, bộ đàm và cộng đồng cho anh em chạy xe.</p>')
+  );
   $('row-demo').addEventListener('click', () => {
     if (state.status !== 'ready') {
       toast('Đang ghi hành trình, kết thúc trước khi chạy thử nhé.');
@@ -297,6 +346,7 @@ function switchTab(tabId) {
   navItems.forEach((n) => n.classList.toggle('active', n.getAttribute('data-tab') === tabId));
   window.scrollTo(0, 0);
   refreshStatsAndHistory();
+  if (tabId === 'view-community') social?.onFeedShown();
 }
 
 // Full-screen pages stacked above the tabs
@@ -324,6 +374,8 @@ function syncPages() {
   if (pageStack.includes('page-map')) setTimeout(() => map.invalidateSize(), 60);
   if (!pageStack.length) refreshStatsAndHistory();
   syncLocationSource();
+  syncWakeLock();
+  social?.onPages(pageStack);
 }
 
 // Hooks called by the Android activity (see MainActivity.java)
@@ -358,6 +410,11 @@ function saveSettings() {
 }
 
 function initSettingsUI() {
+  $('chk-start-cockpit').checked = !!settings.startCockpit;
+  $('chk-start-cockpit').addEventListener('change', (e) => {
+    settings.startCockpit = e.target.checked;
+    saveSettings();
+  });
   inputVehicleName.value = settings.vehicle;
   cockpitVehicleEl.textContent = settings.vehicle;
   chkAutoPause.checked = settings.autoPause;
@@ -376,8 +433,7 @@ function initSettingsUI() {
   chkWakeLock.addEventListener('change', () => {
     settings.wakeLock = chkWakeLock.checked;
     saveSettings();
-    if (settings.wakeLock && state.status === 'riding') requestWakeLock();
-    else releaseWakeLock();
+    syncWakeLock();
   });
   selectMapStyle.addEventListener('change', () => applyMapLayer(selectMapStyle.value));
   $('btn-cycle-map').addEventListener('click', () => {
@@ -388,24 +444,36 @@ function initSettingsUI() {
   });
 }
 
-// The system drops the wake lock whenever the app goes to background
-document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible' && state.status === 'riding') requestWakeLock();
-});
+/** Screen stays on while a ride is being recorded or the cockpit is on screen. */
+async function syncWakeLock() {
+  const wanted =
+    settings.wakeLock &&
+    document.visibilityState === 'visible' &&
+    (state.status !== 'ready' || pageStack.includes('page-cockpit'));
+  if (wanted === state.awake) return;
+  state.awake = wanted;
 
-async function requestWakeLock() {
-  if (!settings.wakeLock || !('wakeLock' in navigator)) return;
+  if (Capacitor.isNativePlatform()) {
+    // Android WebView has no Wake Lock API: use the native window flag
+    ScreenAwake.set({ on: wanted }).catch(() => {});
+    return;
+  }
+  if (!('wakeLock' in navigator)) return;
   try {
-    state.wakeLock = await navigator.wakeLock.request('screen');
-  } catch {}
-}
-
-function releaseWakeLock() {
-  if (state.wakeLock) {
-    state.wakeLock.release().catch(() => {});
-    state.wakeLock = null;
+    if (wanted) {
+      const lock = await navigator.wakeLock.request('screen');
+      if (state.awake) state.wakeLock = lock;
+      else lock.release();
+    } else {
+      state.wakeLock?.release();
+      state.wakeLock = null;
+    }
+  } catch {
+    state.awake = false;
   }
 }
+// The web lock is dropped whenever the page goes to background
+document.addEventListener('visibilitychange', syncWakeLock);
 
 // --- Cockpit Controls ---
 btnStartPause.addEventListener('click', () => {
@@ -451,7 +519,6 @@ async function startRide() {
   state.startedAt = new Date().toISOString();
   state.lastTickTs = Date.now();
   updateControlsUI();
-  requestWakeLock();
   syncLocationSource();
 }
 
@@ -459,7 +526,6 @@ function pauseRide() {
   state.status = 'paused';
   state.lastTickTs = null;
   state.currentSpeedKmh = 0;
-  releaseWakeLock();
   syncLocationSource();
   updateSpeedUI(0);
   updateControlsUI();
@@ -475,7 +541,6 @@ async function resumeRide() {
   state.status = 'riding';
   state.lastTickTs = Date.now();
   updateControlsUI();
-  requestWakeLock();
   syncLocationSource();
 }
 
@@ -483,7 +548,6 @@ function finishAndSaveRide() {
   if (state.status === 'ready') return;
   const wasDemo = state.isDemo;
   state.isDemo = false;
-  releaseWakeLock();
 
   let savedRide = null;
   if (state.track.length >= 2 || state.distanceKm > 0.01) {
@@ -530,6 +594,7 @@ function finishAndSaveRide() {
   updateControlsUI();
   refreshStatsAndHistory();
 
+  social.syncProfile();
   // Leave the cockpit, then show the report
   pageStack.length = 0;
   if (savedRide) showRideSummary(savedRide);
@@ -884,6 +949,7 @@ const CONTROL_STATES = {
 };
 
 function updateControlsUI() {
+  syncWakeLock();
   const c = CONTROL_STATES[state.status];
   rideStateBadge.textContent = c.badge;
   rideStateBadge.className = `ride-state ${state.status}`;
@@ -931,21 +997,39 @@ function showRideSummary(ride) {
   openPage('page-summary');
 }
 
+/** Total distance ridden; demo runs never count. */
+function totalKmOf(rides) {
+  return rides.reduce((sum, r) => sum + (r.demo ? 0 : Number(r.distanceKm) || 0), 0);
+}
+
+/** One-off position for tagging a photo. */
+async function getLastPosition() {
+  try {
+    const opts = { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 };
+    const pos = Capacitor.isNativePlatform()
+      ? await Geolocation.getCurrentPosition(opts)
+      : await new Promise((ok, fail) => navigator.geolocation.getCurrentPosition(ok, fail, opts));
+    return { lat: pos.coords.latitude, lon: pos.coords.longitude };
+  } catch {
+    return null;
+  }
+}
+
 function refreshStatsAndHistory() {
   const rides = loadRides();
-  const real = rides.filter((r) => !r.demo); // demo runs never count
+  const real = rides.filter((r) => !r.demo);
   const km = (list) => list.reduce((sum, r) => sum + (Number(r.distanceKm) || 0), 0);
-  const totalKm = km(real);
+  const totalKm = totalKmOf(rides);
   const bestSpeed = real.reduce((mx, r) => Math.max(mx, r.maxSpeedKmh || 0), 0);
   const hours = real.reduce((sum, r) => sum + (r.durationMs || 0), 0) / 3600000;
-  const level = Math.min(20, Math.floor(totalKm / 100) + 1);
-  const pct = level === 20 ? 100 : totalKm % 100;
+  const { cur: level, next, pct } = levelOf(totalKm);
   const now = new Date();
   const thisYear = real.filter((r) => new Date(r.createdAt).getFullYear() === now.getFullYear());
   const thisMonth = thisYear.filter((r) => new Date(r.createdAt).getMonth() === now.getMonth());
 
   $('home-total-km').textContent = totalKm.toFixed(1);
-  $('home-level-badge').textContent = `LV${level}`;
+  $('home-level-badge').innerHTML = badgeHtml(level);
+  $('home-level-next').textContent = next ? `Còn ${(next.km - totalKm).toFixed(1)} km lên ${next.name}` : level.name;
   $('home-level-fill').style.width = `${pct}%`;
   $('home-month-km').textContent = km(thisMonth).toFixed(1);
   $('home-month-trips').textContent = `${thisMonth.length} chuyến`;
@@ -954,7 +1038,9 @@ function refreshStatsAndHistory() {
   const name = pttNicknameInput.value.trim() || 'Rider';
   $('profile-name').textContent = name;
   $('profile-avatar').textContent = name[0].toUpperCase();
-  $('profile-level').textContent = `LV${level}`;
+  $('profile-level').innerHTML = badgeHtml(level);
+  renderLevels($('levels-body'), totalKm, name);
+  $('set-size').textContent = `${((localStorage.getItem(STORAGE_KEY) || '').length / 1048576).toFixed(2)} MB`;
   $('profile-vehicle').textContent = settings.vehicle;
   $('prof-total-km').textContent = totalKm.toFixed(totalKm < 100 ? 1 : 0);
   $('prof-total-trips').textContent = String(real.length);
@@ -1013,8 +1099,35 @@ function refreshStatsAndHistory() {
   });
 }
 
+async function renderOdoRank() {
+  const token = ++rankToken;
+  if (!social?.isLoggedIn()) {
+    $('rank-list').innerHTML = '<p class="empty-msg">Đăng nhập ở tab Cộng đồng để so ODO với anh em.</p>';
+    return;
+  }
+  const rows = await social.loadOdoRank();
+  if (token !== rankToken) return;
+  $('rank-list').innerHTML = rows?.length
+    ? rows
+        .map(
+          (r, i) => `
+        <div class="rank-row${r.me ? ' me' : ''}">
+          <i class="num">${i + 1}</i>
+          <div><span>${badgeHtml(levelOf(r.km).cur)} ${esc(r.name)}</span><b class="num">${r.km.toFixed(1)} km</b>
+          <div class="bar"><div style="width:${(r.km / rows[0].km) * 100}%"></div></div></div>
+        </div>`
+        )
+        .join('')
+    : '<p class="empty-msg">Chưa ai có km nào.</p>';
+}
+
 function renderRank(rides, year) {
   $('rank-year').textContent = String(year);
+  if (rankKey === 'odo') {
+    renderOdoRank();
+    return;
+  }
+  rankToken += 1;
   const unit = rankKey === 'distanceKm' ? 'km' : 'km/h';
   const top = rides.filter((r) => r[rankKey] > 0).sort((a, b) => b[rankKey] - a[rankKey]).slice(0, 5);
   $('rank-list').innerHTML = top.length

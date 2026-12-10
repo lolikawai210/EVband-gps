@@ -47,3 +47,28 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
     }
 
 }
+
+/// Keeps the screen on while riding; called from src/main.js.
+@objc(ScreenAwakePlugin)
+class ScreenAwakePlugin: CAPPlugin, CAPBridgedPlugin {
+    let identifier = "ScreenAwakePlugin"
+    let jsName = "ScreenAwake"
+    let pluginMethods: [CAPPluginMethod] = [
+        CAPPluginMethod(name: "set", returnType: CAPPluginReturnPromise)
+    ]
+
+    @objc func set(_ call: CAPPluginCall) {
+        let on = call.getBool("on") ?? false
+        DispatchQueue.main.async {
+            UIApplication.shared.isIdleTimerDisabled = on
+            call.resolve()
+        }
+    }
+}
+
+@objc(EVBridgeViewController)
+class EVBridgeViewController: CAPBridgeViewController {
+    override func capacitorDidLoad() {
+        bridge?.registerPluginInstance(ScreenAwakePlugin())
+    }
+}
