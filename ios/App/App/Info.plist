@@ -51,5 +51,14 @@
 	<string>Ứng dụng cần truy cập GPS liên tục để ghi lại tốc độ và cung đường khi bạn chạy xe.</string>
 	<key>NSMotionUsageDescription</key>
 	<string>Ứng dụng sử dụng cảm biến chuyển động để đo góc nghiêng khi vào cua.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Ứng dụng cần micro để sử dụng bộ đàm Push-to-Talk khi chạy đoàn.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Ứng dụng cần mạng Wi-Fi nội bộ cho chế độ bộ đàm dự phòng không tốn 4G.</string>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
 </dict>
 </plist>

@@ -6,8 +6,10 @@ import { Capacitor } from '@capacitor/core';
 import { initSpeedGauge, updateSpeedGauge } from './gauge.js';
 import { haversineKm, smoothSpeedKmh, formatDuration } from './geoMath.js';
 import { createDemoSimulator } from './demoRide.js';
+import { createIntercomManager } from './intercom.js';
 
 const STORAGE_KEY = 'motoband_rides_v1';
+const PTT_PREFS_KEY = 'motoband_ptt_prefs_v1';
 
 // DOM references
 const appShell = document.getElementById('app');
@@ -46,6 +48,22 @@ const btnFollowMap = document.getElementById('btn-follow-map');
 const btnExpandMap = document.getElementById('btn-expand-map');
 const btnStartPause = document.getElementById('btn-start-pause');
 const btnFinish = document.getElementById('btn-finish');
+
+// PTT / Intercom DOM
+const pttStatusPill = document.getElementById('ptt-status-pill');
+const btnTestAudio = document.getElementById('btn-test-audio');
+const tabModePrimary = document.getElementById('tab-mode-primary');
+const tabModeBackup = document.getElementById('tab-mode-backup');
+const pttNicknameInput = document.getElementById('ptt-nickname');
+const pttRoomInput = document.getElementById('ptt-room');
+const pttBackupBox = document.getElementById('ptt-backup-box');
+const pttLanIpInput = document.getElementById('ptt-lan-ip');
+const btnLanHost = document.getElementById('btn-lan-host');
+const btnPttConnect = document.getElementById('btn-ptt-connect');
+const pttPeersEl = document.getElementById('ptt-peers');
+const pttSpeakerBanner = document.getElementById('ptt-speaker-banner');
+const btnPttTalk = document.getElementById('btn-ptt-talk');
+const pttLogEl = document.getElementById('ptt-log');
 
 // App State
 const state = {
@@ -103,10 +121,44 @@ const riderMarker = L.circleMarker([16.0544, 108.2022], {
 }).addTo(map);
 
 const demoSimulator = createDemoSimulator((pos) => handlePosition(pos));
+const teammateMarkers = new Map();
+let selectedPttMode = 'primary';
+let lanHostRunning = false;
+
+const intercom = createIntercomManager({
+  onStatusChange: ({ state: connState, label }) => {
+    pttStatusPill.textContent = label;
+    pttStatusPill.className = `ptt-status ${connState}`;
+    const isConnected = connState === 'connected';
+    btnPttTalk.disabled = !isConnected;
+    btnPttConnect.textContent = connState === 'offline' ? 'Kết nối đoàn' : 'Ngắt kết nối';
+    btnPttConnect.classList.toggle('connected', connState !== 'offline');
+  },
+  onPeersChange: (peers) => {
+    if (!peers.length) {
+      pttPeersEl.textContent = 'Chưa có đồng đội online';
+    } else {
+      pttPeersEl.textContent = `${peers.length} xe: ` + peers.map((p) => `${p.name} (${p.speed}km/h)`).join(', ');
+    }
+    syncTeammateMarkers(peers);
+  },
+  onSpeakingChange: (speakerName) => {
+    if (speakerName) {
+      pttSpeakerBanner.textContent = `🎙️ ${speakerName} đang nói...`;
+      pttSpeakerBanner.classList.remove('hidden');
+    } else {
+      pttSpeakerBanner.classList.add('hidden');
+    }
+  },
+  onLog: (msg) => {
+    pttLogEl.textContent = msg;
+  }
+});
 
 // --- Initialization ---
 initSpeedGauge();
 setupOrientationSensor();
+initIntercomUI();
 renderHistory();
 setInterval(updateMovingClock, 500);
 
@@ -382,6 +434,13 @@ function handlePosition(pos) {
   updateDragTimer(kmh, now);
   updateSpeedUI(kmh);
   statAvgSpeedEl.textContent = String(Math.round(computeAvgSpeedKmh()));
+
+  intercom.publishPosition({
+    lat: latitude,
+    lon: longitude,
+    speed: kmh,
+    lean: state.currentLeanDeg
+  });
 }
 
 function updateMovingClock() {
@@ -590,4 +649,146 @@ function renderHistory() {
       renderHistory();
     });
   });
+}
+
+// --- Dual-Mode Intercom (4G Primary + Wi-Fi LAN Backup) ---
+function initIntercomUI() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(PTT_PREFS_KEY) || '{}');
+    if (saved.name) pttNicknameInput.value = saved.name;
+    if (saved.room) pttRoomInput.value = saved.room;
+    if (saved.lanIp) pttLanIpInput.value = saved.lanIp;
+    if (saved.mode === 'backup') setPttMode('backup');
+  } catch {}
+
+  const savePrefs = () => {
+    localStorage.setItem(
+      PTT_PREFS_KEY,
+      JSON.stringify({
+        mode: selectedPttMode,
+        name: pttNicknameInput.value,
+        room: pttRoomInput.value,
+        lanIp: pttLanIpInput.value
+      })
+    );
+  };
+
+  tabModePrimary.addEventListener('click', () => {
+    setPttMode('primary');
+    savePrefs();
+  });
+  tabModeBackup.addEventListener('click', () => {
+    setPttMode('backup');
+    savePrefs();
+  });
+
+  document.querySelectorAll('.preset-ip').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      pttLanIpInput.value = btn.getAttribute('data-ip') || '192.168.43.1';
+      savePrefs();
+    });
+  });
+
+  btnTestAudio.addEventListener('click', () => {
+    intercom.testSpeakerBeep();
+    pttLogEl.textContent = 'Đã phát tiếng bíp kiểm tra loa!';
+  });
+
+  btnLanHost.addEventListener('click', async () => {
+    if (!lanHostRunning) {
+      try {
+        const res = await intercom.startLanHost(8765);
+        lanHostRunning = true;
+        btnLanHost.classList.add('active');
+        btnLanHost.textContent = 'Tắt Trạm LAN';
+        const ipText = res.ips && res.ips.length ? res.ips.join(', ') : '192.168.43.1';
+        pttLanIpInput.value = '127.0.0.1';
+        pttLogEl.textContent = `Đang mở Trạm LAN (Port 8765). Xe khác nhập IP: ${ipText}`;
+      } catch (err) {
+        pttLogEl.textContent = err.message;
+      }
+    } else {
+      await intercom.stopLanHost();
+      lanHostRunning = false;
+      btnLanHost.classList.remove('active');
+      btnLanHost.textContent = 'Mở Trạm (Android)';
+      pttLogEl.textContent = 'Đã tắt Trạm LAN.';
+    }
+  });
+
+  btnPttConnect.addEventListener('click', async () => {
+    savePrefs();
+    if (btnPttConnect.classList.contains('connected')) {
+      await intercom.disconnect();
+      return;
+    }
+    await intercom.connect({
+      selectedMode: selectedPttMode,
+      room: pttRoomInput.value,
+      name: pttNicknameInput.value,
+      lanAddress: pttLanIpInput.value
+    });
+  });
+
+  const beginTalk = (e) => {
+    e.preventDefault();
+    if (btnPttTalk.disabled) return;
+    btnPttTalk.classList.add('talking');
+    btnPttTalk.textContent = 'ĐANG PHÁT... THẢ ĐỂ NGHE';
+    intercom.startPtt();
+  };
+
+  const endTalk = () => {
+    if (!btnPttTalk.classList.contains('talking')) return;
+    btnPttTalk.classList.remove('talking');
+    btnPttTalk.textContent = 'GIỮ ĐỂ NÓI (PTT)';
+    intercom.stopPtt();
+  };
+
+  btnPttTalk.addEventListener('pointerdown', beginTalk);
+  btnPttTalk.addEventListener('pointerup', endTalk);
+  btnPttTalk.addEventListener('pointercancel', endTalk);
+  btnPttTalk.addEventListener('lostpointercapture', endTalk);
+}
+
+function setPttMode(nextMode) {
+  selectedPttMode = nextMode;
+  tabModePrimary.classList.toggle('active', nextMode === 'primary');
+  tabModeBackup.classList.toggle('active', nextMode === 'backup');
+  pttBackupBox.classList.toggle('hidden', nextMode !== 'backup');
+  pttLogEl.textContent =
+    nextMode === 'primary'
+      ? 'Chế độ Chính: Dùng 4G/Internet, đi xa thoải mái, dữ liệu siêu nhẹ.'
+      : 'Chế độ Dự phòng: 1 xe bật Wi-Fi Hotspot (tắt 4G nếu muốn 0đ), các xe nối vào LAN.';
+}
+
+function syncTeammateMarkers(peers) {
+  const activeIds = new Set();
+  for (const peer of peers) {
+    if (typeof peer.lat !== 'number' || typeof peer.lon !== 'number') continue;
+    activeIds.add(peer.id);
+    const label = `${peer.name} • ${peer.speed} km/h`;
+    let marker = teammateMarkers.get(peer.id);
+    if (!marker) {
+      marker = L.circleMarker([peer.lat, peer.lon], {
+        radius: 6,
+        color: '#ffffff',
+        weight: 2,
+        fillColor: '#38ef7d',
+        fillOpacity: 1
+      })
+        .bindTooltip(label, { permanent: true, direction: 'top', offset: [0, -8] })
+        .addTo(map);
+      teammateMarkers.set(peer.id, marker);
+    } else {
+      marker.setLatLng([peer.lat, peer.lon]);
+      marker.setTooltipContent(label);
+    }
+  }
+  for (const [id, marker] of teammateMarkers.entries()) {
+    if (!activeIds.has(id)) {
+      map.removeLayer(marker);
+      teammateMarkers.delete(id);
+    }
+  }
 }

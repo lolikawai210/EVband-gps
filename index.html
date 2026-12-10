@@ -165,6 +165,73 @@
         </div>
       </section>
 
+      <!-- Intercom / Walkie-Talkie Card -->
+      <section class="card ptt-card">
+        <div class="card-head">
+          <span class="card-title">BỘ ĐÀM &amp; ĐI ĐOÀN</span>
+          <div class="ptt-head-right">
+            <span id="ptt-status-pill" class="ptt-status offline">Chưa kết nối</span>
+            <button id="btn-test-audio" class="mini-btn" type="button">Test Loa</button>
+          </div>
+        </div>
+
+        <!-- Mode Selector -->
+        <div class="ptt-modes" role="tablist" aria-label="Chế độ bộ đàm">
+          <button id="tab-mode-primary" class="ptt-mode-btn active" type="button">
+            Chế độ Chính (4G)
+            <small>Đi xa • Siêu nhẹ data</small>
+          </button>
+          <button id="tab-mode-backup" class="ptt-mode-btn" type="button">
+            Dự phòng (Wi-Fi LAN)
+            <small>Mất sóng • 0 MB 4G</small>
+          </button>
+        </div>
+
+        <!-- Common Identity + Room -->
+        <div class="ptt-form-grid">
+          <label class="ptt-field">
+            <span>Tên xe / Nickname</span>
+            <input id="ptt-nickname" type="text" maxlength="18" value="Rider" placeholder="VD: Winner X" />
+          </label>
+          <label class="ptt-field">
+            <span>Mã đoàn (Phòng)</span>
+            <input id="ptt-room" type="text" maxlength="16" value="DEOHAIVAN" placeholder="VD: DEOHAIVAN" />
+          </label>
+        </div>
+
+        <!-- Backup LAN Controls (shown in backup mode) -->
+        <div id="ptt-backup-box" class="ptt-backup-box hidden">
+          <div class="ptt-lan-row">
+            <label class="ptt-field flex-1">
+              <span>IP Máy Trạm LAN (Port 8765)</span>
+              <input id="ptt-lan-ip" type="text" value="192.168.43.1" placeholder="VD: 192.168.43.1" />
+            </label>
+            <button id="btn-lan-host" class="mini-btn host-btn" type="button">Mở Trạm (Android)</button>
+          </div>
+          <div class="ptt-presets">
+            <button class="mini-btn preset-ip" data-ip="192.168.43.1" type="button">Hotspot Android</button>
+            <button class="mini-btn preset-ip" data-ip="172.20.10.1" type="button">Hotspot iPhone</button>
+            <button class="mini-btn preset-ip" data-ip="127.0.0.1" type="button">Máy này (Host)</button>
+          </div>
+        </div>
+
+        <!-- Connect & Teammates -->
+        <div class="ptt-connect-row">
+          <button id="btn-ptt-connect" class="mini-btn connect-btn" type="button">Kết nối đoàn</button>
+          <div id="ptt-peers" class="ptt-peers">Chưa có đồng đội online</div>
+        </div>
+
+        <!-- Active Speaker Banner -->
+        <div id="ptt-speaker-banner" class="ptt-speaker hidden"></div>
+
+        <!-- Big Hold-To-Talk Button -->
+        <button id="btn-ptt-talk" class="ptt-talk-btn" type="button" disabled>
+          GIỮ ĐỂ NÓI (PTT)
+        </button>
+
+        <div id="ptt-log" class="ptt-log">Chọn chế độ Chính (4G) hoặc Dự phòng (Wi-Fi LAN) để đàm.</div>
+      </section>
+
       <!-- Live Route Map Card -->
       <section id="map-card" class="card map-card">
         <div class="card-head">
