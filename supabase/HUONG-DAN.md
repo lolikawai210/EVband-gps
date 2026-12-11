@@ -1,7 +1,7 @@
 # Bật máy chủ cộng đồng miễn phí (khoảng 5 phút)
 
 1. Vào https://supabase.com, đăng ký và bấm **New project**. Chọn vùng **Southeast Asia (Singapore)** cho nhanh.
-2. Mở **SQL Editor**, dán toàn bộ nội dung file `supabase/schema.sql`, bấm **Run**. Chỉ chạy một lần. Sau đó làm tương tự với `supabase/nang-cap-2.sql`.
+2. Mở **SQL Editor**, dán toàn bộ nội dung file `supabase/schema.sql`, bấm **Run**. Chỉ chạy một lần. Sau đó làm tương tự với `supabase/nang-cap-2.sql`, rồi `supabase/nang-cap-3.sql`.
 3. Mở **Project Settings > API Keys** (và **Data API**), lấy hai thứ:
    - **Project URL**, dạng `https://xxxx.supabase.co`
    - Khóa **publishable** (hoặc **anon**). Không lấy khóa *secret* / *service_role*.

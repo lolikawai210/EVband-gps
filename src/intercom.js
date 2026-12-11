@@ -222,10 +222,15 @@ export function createIntercomManager({
       }
       case 'pos': {
         if (msg.payload) {
-          peer.lat = msg.payload.lat;
-          peer.lon = msg.payload.lon;
-          peer.speed = msg.payload.speed ?? 0;
-          peer.lean = msg.payload.lean ?? 0;
+          const { lat, lon, speed, lean, age } = msg.payload;
+          // Anyone can write to a public room: only believe sane numbers.
+          // A missing position means they stopped sharing it.
+          const ok = Math.abs(lat) <= 90 && Math.abs(lon) <= 180 && typeof lat === 'number' && typeof lon === 'number';
+          peer.lat = ok ? lat : null;
+          peer.lon = ok ? lon : null;
+          peer.speed = ok ? Math.round(Math.min(400, Math.max(0, Number(speed) || 0))) : 0;
+          peer.lean = Number(lean) || 0;
+          peer.posAt = Date.now() - Math.max(0, Number(age) || 0) * 1000;
           emitPeers();
         }
         break;
@@ -752,7 +757,12 @@ export function createIntercomManager({
     emitAudio();
   }
 
-  function publishPosition({ lat, lon, speed, lean }) {
+  function clearPosition() {
+    lastPosSentTs = 0;
+    if (connected) sendPacket('pos', { lat: null, lon: null });
+  }
+
+  function publishPosition({ lat, lon, speed, lean, age = 0 }) {
     if (!connected) return;
     const now = Date.now();
     if (now - lastPosSentTs < 3500) return;
@@ -761,7 +771,8 @@ export function createIntercomManager({
       lat,
       lon,
       speed: Math.round(speed || 0),
-      lean: Math.round(lean || 0)
+      lean: Math.round(lean || 0),
+      age: Math.round(age)
     });
   }
 
@@ -788,6 +799,7 @@ export function createIntercomManager({
     startPtt,
     stopPtt,
     publishPosition,
+    clearPosition,
     startLanHost,
     stopLanHost,
     testSpeakerBeep,

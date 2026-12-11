@@ -26,6 +26,7 @@ export function initSocial({ openPage, closePage, getProfile, getLastPosition, j
 
   let user = null;
   let me = null; // my profiles row
+  let stats = null; // my real records, hidden ones included
   let friends = []; // { id, name, vehicle, total_km, status: 'friend' | 'incoming' | 'outgoing' }
   let posts = [];
   let feedScope = 'all'; // 'all' | 'friends'
@@ -49,6 +50,8 @@ export function initSocial({ openPage, closePage, getProfile, getLastPosition, j
     `<div class="avatar sm" aria-hidden="true">${esc((name || 'R')[0].toUpperCase())}${avatarImg(path)}</div>`;
   // The server may not have run supabase/nang-cap-2.sql yet
   const upgraded = () => !!me && 'avatar_path' in me;
+  // ... nor supabase/nang-cap-3.sql
+  const hasStats = () => !!me && 'show_odo' in me;
   const bucketOf = (audience) => (audience === 'friends' ? 'posts-private' : 'posts');
   const when = (iso) =>
     new Date(iso).toLocaleString('vi-VN', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
@@ -69,6 +72,8 @@ export function initSocial({ openPage, closePage, getProfile, getLastPosition, j
     if (next?.id === user?.id) return;
     user = next;
     me = null;
+    stats = null;
+    shownUser = '';
     friends = [];
     posts = [];
     unread = {};
@@ -104,21 +109,52 @@ export function initSocial({ openPage, closePage, getProfile, getLastPosition, j
     renderAll();
   }
 
-  /** Push name, bike and total km so friends and the ranking see them. */
+  /** Push name, bike and records so friends and the ranking see them. */
   async function syncProfile() {
     if (!sb || !user || !me) return;
+    const uid = user.id;
     const p = getProfile();
-    const patch = {
-      name: (p.name || 'Rider').slice(0, 18),
-      vehicle: (p.vehicle || '').slice(0, 20),
+    const patch = { name: (p.name || 'Rider').slice(0, 18), vehicle: (p.vehicle || '').slice(0, 20) };
+    if (!hasStats()) {
       // A fresh install starts at 0 km locally: never lower the saved total
-      total_km: Math.max(Number(me.total_km) || 0, Number(p.totalKm.toFixed(1)))
-    };
-    if (patch.name === me.name && patch.vehicle === me.vehicle && patch.total_km === Number(me.total_km)) return;
-    const { error } = await sb.from('profiles').update(patch).eq('id', user.id);
-    if (!error && me) Object.assign(me, patch);
+      patch.total_km = Math.max(Number(me.total_km) || 0, Number(p.totalKm.toFixed(1)));
+    } else {
+      // Without the saved numbers we could overwrite them with smaller ones
+      if (!stats) await loadStats();
+      if (user?.id !== uid || !me) return;
+      if (stats) {
+        const best = {
+          total_km: Math.max(stats.total_km, Number(me.total_km) || 0, Number(p.totalKm.toFixed(1))),
+          best_km: Math.max(stats.best_km, p.bestKm),
+          best_kmh: Math.max(stats.best_kmh, p.bestKmh)
+        };
+        if (Object.keys(best).some((k) => best[k] !== stats[k])) {
+          const { error } = await sb.from('rider_stats').upsert({ id: uid, ...best });
+          if (error || user?.id !== uid || !me) return;
+          stats = best;
+        }
+        Object.assign(patch, publicStats(me));
+      }
+    }
+    if (Object.keys(patch).every((k) => (typeof patch[k] === 'number' ? patch[k] === Number(me[k]) : patch[k] === me[k]))) return;
+    const { error } = await sb.from('profiles').update(patch).eq('id', uid);
+    if (!error && user?.id === uid && me) Object.assign(me, patch);
     renderQr();
   }
+
+  async function loadStats() {
+    const uid = user.id;
+    const { data, error } = await sb.from('rider_stats').select('total_km,best_km,best_kmh').eq('id', uid).maybeSingle();
+    if (error || user?.id !== uid) return;
+    stats = { total_km: Number(data?.total_km) || 0, best_km: Number(data?.best_km) || 0, best_kmh: Number(data?.best_kmh) || 0 };
+  }
+
+  /** What others may see; the server enforces the same rule. */
+  const publicStats = (show) => ({
+    total_km: show.show_odo ? stats.total_km : 0,
+    best_km: show.show_trip ? stats.best_km : 0,
+    best_kmh: show.show_speed ? stats.best_kmh : 0
+  });
 
   const AUTH_ERRORS = [
     [/email address .* invalid|validate email/i, 'Máy chủ không nhận tên hoặc email này, bạn thử dùng Gmail nhé.'],
@@ -494,6 +530,16 @@ export function initSocial({ openPage, closePage, getProfile, getLastPosition, j
   // ---------- Feed ----------
   const imageUrl = (path) => sb.storage.from('posts').getPublicUrl(path).data.publicUrl;
 
+  /** Friends-only photos open through links that expire after an hour. */
+  async function signPrivate(list) {
+    const locked = list.filter((p) => p.audience === 'friends');
+    if (!locked.length) return;
+    const { data: signed } = await sb.storage.from('posts-private').createSignedUrls(locked.map((p) => p.image_path), 3600);
+    locked.forEach((p) => {
+      p.url = signed?.find((x) => x.path === p.image_path)?.signedUrl || '';
+    });
+  }
+
   async function loadFeed(more = false) {
     if (!user) return;
     const token = ++feedToken;
@@ -509,15 +555,8 @@ export function initSocial({ openPage, closePage, getProfile, getLastPosition, j
     if (more && posts.length) q = q.lt('id', posts[posts.length - 1].id);
     const data = await run(q, 'Không tải được bảng tin.');
     if (!data || token !== feedToken) return;
-    // Friends-only photos open through links that expire after an hour
-    const locked = data.filter((p) => p.audience === 'friends');
-    if (locked.length) {
-      const { data: signed } = await sb.storage.from('posts-private').createSignedUrls(locked.map((p) => p.image_path), 3600);
-      if (token !== feedToken) return;
-      locked.forEach((p) => {
-        p.url = signed?.find((x) => x.path === p.image_path)?.signedUrl || '';
-      });
-    }
+    await signPrivate(data);
+    if (token !== feedToken) return;
     posts = more ? [...posts, ...data] : data;
     renderFeed(data.length === PAGE);
   }
@@ -533,7 +572,7 @@ export function initSocial({ openPage, closePage, getProfile, getLastPosition, j
             const mine = p.author === user.id;
             const hasMap = typeof p.lat === 'number' && typeof p.lon === 'number';
             return `<article class="post" data-post="${p.id}">
-              <header>${avatar(p.profile.name, p.profile.avatar_path)}<span><b>${esc(p.profile.name)}</b> ${badgeHtml(levelOf(Number(p.profile.total_km)).cur)}<small>${esc(when(p.created_at))} · ${p.audience === 'friends' ? '👥 Bạn bè' : '🌐 Mọi người'}</small></span></header>
+              <header><button class="who" data-user="${p.author}" type="button">${avatar(p.profile.name, p.profile.avatar_path)}<span><b>${esc(p.profile.name)}</b> ${medal(p.profile.total_km)}<small>${esc(when(p.created_at))} · ${p.audience === 'friends' ? '👥 Bạn bè' : '🌐 Mọi người'}</small></span></button></header>
               <img src="${esc(p.url ?? imageUrl(p.image_path))}" alt="${esc(p.caption || `Ảnh của ${p.profile.name}`)}" loading="lazy" />
               <div class="post-body">
                 ${p.place ? `<button class="place" data-place="${esc(p.place)}" type="button">📍 ${esc(p.place)}</button>` : ''}
@@ -552,6 +591,11 @@ export function initSocial({ openPage, closePage, getProfile, getLastPosition, j
   async function onFeedClick(e) {
     if (e.target.closest('#feed-more')) {
       loadFeed(true);
+      return;
+    }
+    const who = e.target.closest('[data-user]');
+    if (who) {
+      openProfile(who.dataset.user);
       return;
     }
     const place = e.target.closest('[data-place]');
@@ -694,16 +738,143 @@ export function initSocial({ openPage, closePage, getProfile, getLastPosition, j
   }
 
   // ---------- ODO ranking ----------
-  async function loadOdoRank() {
-    if (!user) return null;
-    const { data } = await sb.from('profiles').select('id,name,total_km').gt('total_km', 0).order('total_km', { ascending: false }).limit(20);
-    return (data || []).map((p) => ({ name: p.name, km: Number(p.total_km), me: p.id === user?.id }));
+  /** Top riders for a record, or null when only this phone's own trips can be shown. */
+  async function loadRank(column) {
+    if (!user || !hasStats()) return null;
+    const { data, error } = await sb
+      .from('profiles')
+      .select('id,name,avatar_path,total_km,best_km,best_kmh')
+      .gt(column, 0)
+      .order(column, { ascending: false })
+      .limit(20);
+    return error ? null : data;
+  }
+
+  // ---------- Personal page ----------
+  const medal = (km) => (Number(km) > 0 ? badgeHtml(levelOf(Number(km)).cur) : '');
+  let shownUser = '';
+  let userToken = 0;
+
+  async function openProfile(id) {
+    if (needLogin()) return;
+    if (shownUser !== id) $('user-body').innerHTML = '<p class="empty-msg">Đang tải...</p>';
+    shownUser = id;
+    openPage('page-user');
+    const token = ++userToken;
+    const cols = `id,name,vehicle,total_km${upgraded() ? ',avatar_path' : ''}${hasStats() ? ',best_km,best_kmh,show_odo,show_trip,show_speed' : ''}`;
+    const [p, list] = await Promise.all([
+      run(sb.from('profiles').select(cols).eq('id', id).maybeSingle(), 'Không tải được trang cá nhân.'),
+      run(
+        sb
+          .from('posts')
+          .select(`id,image_path,caption${upgraded() ? ',audience' : ''}`)
+          .eq('author', id)
+          .order('id', { ascending: false })
+          .limit(30),
+        'Không tải được ảnh.'
+      )
+    ]);
+    if (token !== userToken || !user) return;
+    if (!p || p === true) {
+      $('user-body').innerHTML = '<p class="empty-msg">Không xem được trang này.</p>';
+      shownUser = '';
+      return;
+    }
+    const photos = Array.isArray(list) ? list : [];
+    await signPrivate(photos);
+    if (token === userToken && user) renderProfile(p, photos);
+  }
+
+  function renderProfile(p, photos) {
+    const mine = p.id === user.id;
+    const own = mine && hasStats() && stats;
+    const real = own ? stats : p;
+    const { cur } = levelOf(Number(real.total_km));
+    const friend = friends.find((f) => f.id === p.id);
+    const action = mine
+      ? ''
+      : !friend
+        ? '<button class="chip solid" data-add type="button">Kết bạn</button>'
+        : {
+            friend: '<button class="chip solid" data-msg type="button">Nhắn tin</button>',
+            incoming: '<button class="chip solid" data-yes type="button">Đồng ý kết bạn</button>',
+            outgoing: '<button class="chip" type="button" disabled>Đã gửi lời mời</button>'
+          }[friend.status];
+    const box = (label, show, value, unit) =>
+      `<div><span>${label}</span><strong class="num">${
+        show || own ? `${Number(value).toLocaleString('vi-VN', { maximumFractionDigits: 1 })}<small>${unit}</small>` : '<em>Đã ẩn</em>'
+      }</strong>${own && !show ? '<small class="tag">Đang ẩn</small>' : ''}</div>`;
+    const odoOn = p.show_odo ?? true;
+    const toggle = (key, label) =>
+      `<label class="set-row"><span>${label}</span><input class="switch" data-show="${key}" type="checkbox"${p[key] ? ' checked' : ''} /></label>`;
+    $('user-title').textContent = mine ? 'Trang cá nhân của tôi' : 'Trang cá nhân';
+    $('user-body').innerHTML = `
+      <div class="user-hero">
+        ${avatar(p.name, p.avatar_path)}
+        <h3>${esc(p.name)}</h3>
+        ${odoOn || own ? `<p>${badgeHtml(cur)} ${esc(cur.name)}</p>` : '<p>Danh hiệu đã ẩn</p>'}
+        <p class="dim">${esc(p.vehicle || 'Chưa có xe')}</p>
+        ${action}
+      </div>
+      <div class="user-stats">
+        ${box('ODO', odoOn, real.total_km, 'km')}
+        ${hasStats() ? box('Tốc độ tối đa', p.show_speed, real.best_kmh, 'km/h') + box('Chuyến xa nhất', p.show_trip, real.best_km, 'km') : ''}
+      </div>
+      ${
+        own
+          ? `<div class="card user-show"><h4>Mọi người thấy gì ở bạn?</h4>
+              ${toggle('show_odo', 'ODO và danh hiệu')}${toggle('show_speed', 'Tốc độ tối đa')}${toggle('show_trip', 'Chuyến xa nhất')}
+              <p class="hint">Tắt mục nào thì người khác, kể cả bạn bè, không thấy mục đó. Tắt tốc độ hoặc chuyến xa nhất thì bạn cũng không lên bảng xếp hạng đó.</p></div>`
+          : ''
+      }
+      <h4 class="user-h">Ảnh đã đăng</h4>
+      ${
+        photos.length
+          ? `<div class="user-photos">${photos.map((x) => `<img src="${esc(x.url ?? imageUrl(x.image_path))}" alt="${esc(x.caption || 'Ảnh đã đăng')}" loading="lazy" />`).join('')}</div>`
+          : '<p class="empty-msg">Chưa có ảnh nào bạn xem được.</p>'
+      }`;
+  }
+
+  async function setShow(input) {
+    const key = input.dataset.show;
+    const want = input.checked;
+    if (!user || !me || !stats) return;
+    const uid = user.id;
+    const next = { ...me, [key]: want };
+    const patch = { [key]: want, ...publicStats(next) };
+    input.disabled = true;
+    const ok = await run(sb.from('profiles').update(patch).eq('id', uid), 'Chưa đổi được, thử lại nhé.');
+    if (user?.id !== uid) return;
+    if (ok) {
+      Object.assign(me, patch);
+      renderQr();
+      toast(want ? 'Đã hiện với mọi người' : 'Đã ẩn với mọi người');
+    }
+    if (shownUser === uid) openProfile(uid); // show the real state again
+  }
+
+  async function onProfileClick(e) {
+    const id = shownUser;
+    if (e.target.closest('[data-msg]')) {
+      openChat(id);
+      return;
+    }
+    const btn = e.target.closest('[data-add],[data-yes]');
+    if (!btn) return;
+    btn.disabled = true;
+    if ('yes' in btn.dataset) await acceptFriend(id);
+    else {
+      const ok = await run(sb.from('friendships').insert({ b: id }), 'Chưa gửi được lời mời.');
+      if (ok) toast('Đã gửi lời mời kết bạn');
+      await loadFriends();
+    }
+    if (shownUser === id) openProfile(id);
   }
 
   // ---------- QR ----------
   function renderQr() {
     if (!me) return;
-    const { cur } = levelOf(Number(me.total_km));
+    const { cur } = levelOf(Number((stats || me).total_km));
     $('qr-card').innerHTML = `
       ${avatar(me.name, me.avatar_path)}
       <h3>${esc(me.name)}</h3>
@@ -782,6 +953,17 @@ export function initSocial({ openPage, closePage, getProfile, getLastPosition, j
   $('auth-switch').addEventListener('click', () => {
     $('auth-msg').textContent = '';
     setAuthMode(authMode === 'in' ? 'up' : 'in');
+  });
+  $('row-user').addEventListener('click', () => {
+    if (!needLogin()) openProfile(user.id);
+  });
+  $('user-body').addEventListener('click', onProfileClick);
+  $('user-body').addEventListener('change', (e) => {
+    if (e.target.dataset.show) setShow(e.target);
+  });
+  $('rank-list').addEventListener('click', (e) => {
+    const row = e.target.closest('[data-user]');
+    if (row) openProfile(row.dataset.user);
   });
   ['btn-qr', 'row-qr'].forEach((id) => $(id).addEventListener('click', () => openQr('mine')));
   ['btn-scan', 'friends-scan'].forEach((id) => $(id).addEventListener('click', () => openQr('scan')));
@@ -872,8 +1054,10 @@ export function initSocial({ openPage, closePage, getProfile, getLastPosition, j
   return {
     syncProfile,
     openInvite,
-    loadOdoRank,
+    loadRank,
+    avatar,
     isLoggedIn: () => !!user,
+    myId: () => user?.id,
     /** Called whenever full-screen pages open or close. */
     onPages(stack) {
       if (!stack.includes('page-qr')) endScan();

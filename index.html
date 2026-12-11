@@ -50,8 +50,7 @@
       <div class="card rank-card">
         <div class="rank-head"><b id="rank-year" class="num">2026</b><span class="num">RANKLIST</span></div>
         <div class="segmented" role="group" aria-label="Xếp hạng chuyến đi">
-          <button class="active" data-rank="odo" type="button">ODO</button>
-          <button data-rank="distanceKm" type="button">Xa nhất</button>
+          <button class="active" data-rank="distanceKm" type="button">Xa nhất</button>
           <button data-rank="maxSpeedKmh" type="button">Nhanh nhất</button>
         </div>
         <div id="rank-list"></div>
@@ -103,6 +102,21 @@
         </div>
         <div id="ptt-speaker-banner" class="ptt-speaker hidden"></div>
         <button id="btn-test-audio" class="chip" type="button">Thử loa</button>
+      </div>
+
+      <div id="team-card" class="card team-card">
+        <div class="team-head">
+          <button id="team-back" class="icon-btn" type="button" aria-label="Quay lại"><svg class="ico" aria-hidden="true"><use href="#i-back"/></svg></button>
+          <h2>Bản đồ đoàn</h2>
+          <button id="team-all" class="icon-btn" type="button" aria-label="Xem cả đoàn"><svg class="ico" aria-hidden="true"><use href="#i-target"/></svg></button>
+          <button id="team-expand" class="chip" type="button">Mở rộng</button>
+        </div>
+        <div id="team-map" class="team-map"></div>
+        <div id="team-list" class="team-list"></div>
+        <div class="team-share">
+          <label class="set-row"><span>Cho cả đoàn thấy vị trí của tôi</span><input id="chk-share" class="switch" type="checkbox" /></label>
+          <p id="share-hint" class="hint"></p>
+        </div>
       </div>
     </section>
 
@@ -196,6 +210,7 @@
       </div>
       <div class="card menu">
         <button id="row-account" class="menu-row" type="button"><svg class="ico " aria-hidden="true"><use href="#i-user"/></svg><span>Tài khoản</span><em id="account-label"></em><svg class="ico chev" aria-hidden="true"><use href="#i-next"/></svg></button>
+        <button id="row-user" class="menu-row" type="button"><svg class="ico" aria-hidden="true"><use href="#i-user"/></svg><span>Trang cá nhân</span><svg class="ico chev" aria-hidden="true"><use href="#i-next"/></svg></button>
         <button id="row-avatar" class="menu-row" type="button"><svg class="ico" aria-hidden="true"><use href="#i-cam"/></svg><span>Ảnh đại diện</span><svg class="ico chev" aria-hidden="true"><use href="#i-next"/></svg></button>
         <input id="avatar-file" class="hidden" type="file" accept="image/*" />
         <button id="row-qr" class="menu-row" type="button"><svg class="ico " aria-hidden="true"><use href="#i-qr"/></svg><span>Danh thiếp QR của tôi</span><svg class="ico chev" aria-hidden="true"><use href="#i-next"/></svg></button>
@@ -347,7 +362,7 @@
       <button id="auth-submit" class="btn dark" type="submit">Đăng nhập</button>
       <button id="auth-switch" class="btn" type="button">Chưa có tài khoản? Đăng ký</button>
       <p class="hint center">Nên đăng ký bằng Gmail: quên mật khẩu thì lấy lại được bằng mã gửi về Gmail. Đăng ký bằng tên thì không.</p>
-      <p class="hint center">Không đăng nhập vẫn dùng được đồng hồ, bản đồ và bộ đàm. Khi đăng nhập, tên, xe và tổng km của bạn sẽ hiện với người dùng khác.</p>
+      <p class="hint center">Không đăng nhập vẫn dùng được đồng hồ, bản đồ và bộ đàm. Khi đăng nhập, tên, xe và thông số (ODO, tốc độ tối đa, chuyến xa nhất) sẽ hiện với người dùng khác. Ẩn được trong Trang cá nhân.</p>
     </form>
   </section>
 
@@ -366,6 +381,12 @@
         <button id="reset-save" class="btn dark" type="submit">Đổi mật khẩu</button>
       </form>
     </div>
+  </section>
+
+  <!-- PAGE: PERSONAL PAGE -->
+  <section id="page-user" class="page" aria-label="Trang cá nhân">
+    <header class="page-head"><button class="icon-btn" data-close-page type="button" aria-label="Quay lại"><svg class="ico" aria-hidden="true"><use href="#i-back"/></svg></button><h2 id="user-title">Trang cá nhân</h2><i></i></header>
+    <div id="user-body"></div>
   </section>
 
   <!-- PAGE: FRIENDS -->

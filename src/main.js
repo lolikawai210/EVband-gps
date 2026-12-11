@@ -16,9 +16,11 @@ import { createIntercomManager } from './intercom.js';
 import { openTripSummary, exportTripAsPng, exportTripAsGpx } from './tripSummary.js';
 import { initGearShop } from './gearShop.js';
 import { esc, toast } from './ui.js';
+import { aboutHtml } from './about.js';
 import { levelOf, badgeHtml, renderLevels } from './levels.js';
 import { initSocial } from './social.js';
 import { randomCode } from './roomCrypto.js';
+import { createTeamMap } from './teamMap.js';
 
 const ScreenAwake = registerPlugin('ScreenAwake');
 
@@ -162,6 +164,8 @@ map.attributionControl.setPrefix(false);
 map.on('dragstart', () => setFollow(false));
 
 let activeTileLayer = null;
+let teamMap = null; // created below, once the intercom exists
+let myPos = null; // { lat, lon, kmh, at }: latest real GPS fix
 let tileErrorCount = 0;
 
 function applyMapLayer(styleKey) {
@@ -176,11 +180,7 @@ function applyMapLayer(styleKey) {
   tileErrorCount = 0;
   mapTileWarn.classList.add('hidden');
 
-  activeTileLayer = L.tileLayer(TILE_LAYERS[key].url, {
-    maxZoom: 19,
-    maxNativeZoom: TILE_LAYERS[key].maxNativeZoom || 19,
-    attribution: key === 'osm' ? '© OpenStreetMap' : '© Esri'
-  });
+  activeTileLayer = makeTiles(key);
   activeTileLayer.on('tileerror', () => {
     tileErrorCount += 1;
     if (tileErrorCount >= 4) {
@@ -191,6 +191,15 @@ function applyMapLayer(styleKey) {
     mapTileWarn.classList.add('hidden');
   });
   activeTileLayer.addTo(map);
+  teamMap?.setTiles();
+}
+
+function makeTiles(key) {
+  return L.tileLayer(TILE_LAYERS[key].url, {
+    maxZoom: 19,
+    maxNativeZoom: TILE_LAYERS[key].maxNativeZoom || 19,
+    attribution: key === 'osm' ? '© OpenStreetMap' : '© Esri'
+  });
 }
 
 const routeLine = L.polyline([], {
@@ -210,7 +219,7 @@ const riderMarker = L.circleMarker([16.0544, 108.2022], {
 const demoSimulator = createDemoSimulator((pos) => handlePosition(pos));
 const teammateMarkers = new Map();
 let selectedPttMode = 'primary';
-let rankKey = 'odo';
+let rankKey = 'distanceKm';
 const pageStack = [];
 let gpsToken = 0;
 let social = null;
@@ -244,6 +253,8 @@ const intercom = createIntercomManager({
     });
     btnPttConnect.textContent = connState === 'offline' ? 'Vào phòng' : 'Rời phòng';
     btnPttConnect.classList.toggle('connected', connState !== 'offline');
+    syncShareUI();
+    syncLocationSource();
   },
   onPeersChange: (peers) => {
     if (!peers.length) {
@@ -252,6 +263,7 @@ const intercom = createIntercomManager({
       pttPeersEl.textContent = `${peers.length} xe: ` + peers.map((p) => `${p.name} (${p.speed}km/h)`).join(', ');
     }
     syncTeammateMarkers(peers);
+    teamMap?.setPeers(peers);
   },
   onSpeakingChange: (speakerName) => {
     if (speakerName) {
@@ -277,13 +289,36 @@ initGearShop();
 setupNativeShell();
 refreshStatsAndHistory();
 setInterval(updateMovingClock, 500);
+teamMap = createTeamMap({
+  mapEl: $('team-map'),
+  listEl: $('team-list'),
+  makeTiles: () => makeTiles(settings.mapStyle),
+  getMe: () => myPos,
+  onOpen: () => openPage('team-full')
+});
+$('team-back').addEventListener('click', closePage);
+$('team-expand').addEventListener('click', () => openPage('team-full'));
+$('team-all').addEventListener('click', () => teamMap.showAll());
+$('chk-share').addEventListener('change', (e) => {
+  settings.shareLocation = e.target.checked;
+  saveSettings();
+  if (!settings.shareLocation) intercom.clearPosition();
+  syncShareUI();
+  syncLocationSource();
+  shareMyPosition();
+});
+syncShareUI();
+setInterval(() => {
+  shareMyPosition(); // so newcomers also see riders who are standing still
+  teamMap.render();
+}, 2000);
 social = initSocial({
   openPage,
   closePage,
   getProfile: () => ({
     name: pttNicknameInput.value.trim() || 'Rider',
     vehicle: settings.vehicle,
-    totalKm: totalKmOf(loadRides())
+    ...recordsOf(loadRides())
   }),
   getLastPosition,
   joinRoom,
@@ -352,8 +387,18 @@ function initTabs() {
     )
   );
   $('set-about').addEventListener('click', () =>
-    showText('Giới thiệu', '<p><b>EVband</b></p><p>Đồng hồ GPS, ghi hành trình, bộ đàm và cộng đồng cho anh em chạy xe.</p>')
+    showText('Giới thiệu', aboutHtml())
   );
+  $('text-body').addEventListener('click', async (e) => {
+    const btn = e.target.closest('[data-copy]');
+    if (!btn) return;
+    try {
+      await navigator.clipboard.writeText(btn.dataset.copy);
+      toast('Đã sao chép');
+    } catch {
+      toast('Chưa sao chép được, bạn gõ tay giúp nhé.');
+    }
+  });
   $('row-demo').addEventListener('click', () => {
     if (state.status !== 'ready') {
       toast('Đang ghi hành trình, kết thúc trước khi chạy thử nhé.');
@@ -371,6 +416,7 @@ function switchTab(tabId) {
   window.scrollTo(0, 0);
   refreshStatsAndHistory();
   if (tabId === 'view-community') social?.onFeedShown();
+  if (tabId === 'view-ptt') teamMap?.refresh();
 }
 
 // Full-screen pages stacked above the tabs
@@ -397,6 +443,9 @@ function syncPages() {
   document.body.classList.toggle('page-open', pageStack.length > 0);
   if (pageStack.includes('page-map')) setTimeout(() => map.invalidateSize(), 60);
   if (!pageStack.length) refreshStatsAndHistory();
+  const teamFull = pageStack.includes('team-full');
+  $('team-card').classList.toggle('full', teamFull);
+  teamMap?.setFull(teamFull);
   syncLocationSource();
   syncWakeLock();
   social?.onPages(pageStack);
@@ -473,7 +522,7 @@ async function syncWakeLock() {
   const wanted =
     settings.wakeLock &&
     document.visibilityState === 'visible' &&
-    (state.status !== 'ready' || pageStack.includes('page-cockpit'));
+    (state.status !== 'ready' || pageStack.includes('page-cockpit') || pageStack.includes('team-full'));
   if (wanted === state.awake) return;
   state.awake = wanted;
 
@@ -665,7 +714,7 @@ function syncLocationSource() {
   const cockpitOpen = pageStack.includes('page-cockpit');
   let wanted = null;
   if (state.isDemo) wanted = state.status === 'riding' ? 'demo' : null;
-  else if (state.status === 'riding' || cockpitOpen) wanted = 'gps';
+  else if (state.status === 'riding' || cockpitOpen || pageStack.includes('team-full') || sharingPosition()) wanted = 'gps';
   if (wanted === state.source) return;
 
   stopLocationSource();
@@ -675,6 +724,47 @@ function syncLocationSource() {
   } else if (wanted === 'gps') {
     startGps();
   }
+}
+
+/** In a room, and the rider chose to be seen. */
+function sharingPosition() {
+  return !!settings.shareLocation && intercom.isConnected();
+}
+
+function noteMyPosition({ latitude, longitude, speed, accuracy }) {
+  if (state.isDemo || accuracy > 200) return;
+  const at = Date.now();
+  let kmh = typeof speed === 'number' && speed > 0 ? speed * 3.6 : 0;
+  if (state.status === 'riding') kmh = state.currentSpeedKmh;
+  else if (typeof speed !== 'number' && myPos && at > myPos.at) {
+    kmh = haversineKm(myPos.lat, myPos.lon, latitude, longitude) / ((at - myPos.at) / 3600000);
+    if (kmh < 4 || kmh > 250) kmh = 0; // standing still, the fix wobbles
+  }
+  myPos = { lat: latitude, lon: longitude, kmh, at };
+  shareMyPosition();
+}
+
+function shareMyPosition() {
+  if (!myPos || state.isDemo || !sharingPosition()) return;
+  const age = (Date.now() - myPos.at) / 1000;
+  if (age > 6) myPos.kmh = 0;
+  intercom.publishPosition({
+    lat: myPos.lat,
+    lon: myPos.lon,
+    speed: myPos.kmh,
+    lean: state.status === 'riding' ? state.currentLeanDeg : 0,
+    age
+  });
+}
+
+function syncShareUI() {
+  const room = intercom.getRoom();
+  $('chk-share').checked = !!settings.shareLocation;
+  $('share-hint').textContent = !settings.shareLocation
+    ? 'Đang tắt: bạn xem được người khác, họ không thấy bạn.'
+    : room && !room.password
+      ? 'Phòng không có mật khẩu: ai biết ID phòng cũng thấy vị trí của bạn.'
+      : 'Chỉ người trong phòng thấy, và chỉ khi bạn đang ở trong phòng.';
 }
 
 async function startGps() {
@@ -717,6 +807,7 @@ async function startGps() {
 
 function stopLocationSource() {
   gpsToken += 1;
+  myPos = null;
   demoSimulator.stop();
   state.clearWatch?.();
   state.clearWatch = null;
@@ -742,6 +833,7 @@ function handlePosition(pos) {
     gpsBadge.className =
       acc <= 12 ? 'gps-pill good' : acc <= 35 ? 'gps-pill fair' : 'gps-pill poor';
   }
+  noteMyPosition(pos.coords);
   if (!state.isDemo && typeof accuracy === 'number' && accuracy > 60) {
     return;
   }
@@ -827,13 +919,6 @@ function handlePosition(pos) {
   updateDragTimer(kmh, now);
   updateSpeedUI(kmh);
   statAvgSpeedEl.textContent = String(Math.round(computeAvgSpeedKmh()));
-
-  intercom.publishPosition({
-    lat: latitude,
-    lon: longitude,
-    speed: kmh,
-    lean: state.currentLeanDeg
-  });
 }
 
 function updateMovingClock() {
@@ -1021,6 +1106,13 @@ function showRideSummary(ride) {
   openPage('page-summary');
 }
 
+/** Lifetime numbers for the profile; demo runs and GPS glitches never count. */
+function recordsOf(rides) {
+  const best = (key, limit) =>
+    rides.reduce((mx, r) => (!r.demo && Number(r[key]) < limit ? Math.max(mx, Number(r[key])) : mx), 0);
+  return { totalKm: totalKmOf(rides), bestKm: best('distanceKm', 10000), bestKmh: best('maxSpeedKmh', 300) };
+}
+
 /** Total distance ridden; demo runs never count. */
 function totalKmOf(rides) {
   return rides.reduce((sum, r) => sum + (r.demo ? 0 : Number(r.distanceKm) || 0), 0);
@@ -1123,52 +1215,54 @@ function refreshStatsAndHistory() {
   });
 }
 
-async function renderOdoRank() {
+/** Everyone's records when signed in, otherwise this phone's own trips. */
+async function renderRank(rides, year) {
   const token = ++rankToken;
-  if (!social?.isLoggedIn()) {
-    $('rank-list').innerHTML = '<p class="empty-msg">Đăng nhập ở tab Cộng đồng để so ODO với anh em.</p>';
-    return;
-  }
-  const rows = await social.loadOdoRank();
-  if (token !== rankToken) return;
-  $('rank-list').innerHTML = rows?.length
-    ? rows
-        .map(
-          (r, i) => `
-        <div class="rank-row${r.me ? ' me' : ''}">
-          <i class="num">${i + 1}</i>
-          <div><span>${badgeHtml(levelOf(r.km).cur)} ${esc(r.name)}</span><b class="num">${r.km.toFixed(1)} km</b>
-          <div class="bar"><div style="width:${(r.km / rows[0].km) * 100}%"></div></div></div>
-        </div>`
-        )
-        .join('')
-    : '<p class="empty-msg">Chưa ai có km nào.</p>';
-}
-
-function renderRank(rides, year) {
-  $('rank-year').textContent = String(year);
-  if (rankKey === 'odo') {
-    renderOdoRank();
-    return;
-  }
-  rankToken += 1;
   const unit = rankKey === 'distanceKm' ? 'km' : 'km/h';
+  const column = rankKey === 'distanceKm' ? 'best_km' : 'best_kmh';
+  const rows = social?.isLoggedIn() ? await social.loadRank(column) : null;
+  if (token !== rankToken) return;
+  // The shared board counts all time, the local one only this year
+  $('rank-year').textContent = String(year);
+  $('rank-year').classList.toggle('hidden', !!rows);
+  if (rows) {
+    $('rank-list').innerHTML = rows.length
+      ? rows
+          .map((r, i) => {
+            const value = Number(r[column]);
+            return `
+        <button class="rank-row${r.id === social.myId() ? ' me' : ''}" data-user="${esc(r.id)}" type="button">
+          <i class="num">${i + 1}</i>
+          ${social.avatar(r.name, r.avatar_path)}
+          <span class="rank-main">
+            <span>${esc(r.name)}</span>
+            <b class="num">${value.toLocaleString('vi-VN', { maximumFractionDigits: 1 })} ${unit}</b>
+            <span class="bar"><span style="width:${(value / Number(rows[0][column])) * 100}%"></span></span>
+          </span>
+        </button>`;
+          })
+          .join('')
+      : '<p class="empty-msg">Chưa ai có kỷ lục nào. Bấm GO để mở hàng!</p>';
+    return;
+  }
   const top = rides.filter((r) => r[rankKey] > 0).sort((a, b) => b[rankKey] - a[rankKey]).slice(0, 5);
-  $('rank-list').innerHTML = top.length
-    ? top
-        .map(
-          (r, i) => `
+  $('rank-list').innerHTML =
+    (top.length
+      ? top
+          .map(
+            (r, i) => `
         <div class="rank-row">
           <i class="num">${i + 1}</i>
-          <div>
+          <span class="rank-main">
             <span>${esc(r.vehicle || settings.vehicle)} · ${esc(new Date(r.createdAt).toLocaleDateString('vi-VN'))}</span>
             <b class="num">${esc(r[rankKey])} ${unit}</b>
-            <div class="bar"><div style="width:${(r[rankKey] / top[0][rankKey]) * 100}%"></div></div>
-          </div>
+            <span class="bar"><span style="width:${(r[rankKey] / top[0][rankKey]) * 100}%"></span></span>
+          </span>
         </div>`
-        )
-        .join('')
-    : '<p class="empty-msg">Chưa có chuyến nào trong năm nay.</p>';
+          )
+          .join('')
+      : '<p class="empty-msg">Chưa có chuyến nào trong năm nay.</p>') +
+    (social?.isLoggedIn() ? '' : '<p class="hint center rank-hint">Đăng nhập ở tab Cộng đồng để so với anh em.</p>');
 }
 
 // --- Dual-Mode Intercom (4G Primary + Wi-Fi LAN Backup) ---
