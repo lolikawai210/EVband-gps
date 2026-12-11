@@ -39,6 +39,45 @@ export function smoothSpeedKmh(prevKmh, rawMps, fallbackKmh = 0) {
   return prevKmh * 0.35 + rawKmh * 0.65;
 }
 
+/**
+ * Speed (km/h) from a stream of fixes. Android reports speed 0 both when standing
+ * still and when the phone cannot measure speed, so a 0 is checked against the
+ * distance moved, more strictly on a phone that has shown it can measure.
+ */
+export function createSpeedEstimator() {
+  let fixes = [];
+  let measured = 0; // how many real speed readings so far
+  let last = 0;
+
+  return function estimate({ lat, lon, ts, accuracy, mps }) {
+    const prev = fixes[fixes.length - 1];
+    if (prev && ts <= prev.ts) return last; // late or repeated fix
+    // Keep 8 s of fixes, plus the previous one when the phone reports slowly
+    fixes = fixes.filter((f) => ts - f.ts <= 8000 || (f === prev && ts - f.ts <= 30000));
+    const older = fixes;
+    fixes = [...older, { lat, lon, ts }];
+
+    if (typeof mps === 'number' && mps > 0.4) {
+      measured += 1;
+      return (last = mps * 3.6);
+    }
+    last = 0;
+
+    // Shortest stretch that is clearly longer than the GPS wobble. Doubt a phone
+    // that can measure only when it has plainly travelled.
+    const trusted = measured >= 3;
+    const need = (trusted ? Math.max(40, 4 * (accuracy || 0)) : Math.max(8, accuracy || 0)) / 1000;
+    for (let i = older.length - 1; i >= 0; i -= 1) {
+      const dt = ts - older[i].ts;
+      if (dt < 2500) continue;
+      const km = haversineKm(older[i].lat, older[i].lon, lat, lon);
+      const kmh = km / (dt / 3600000);
+      if (km >= need && kmh >= 4 && kmh < 250) return (last = kmh);
+    }
+    return last;
+  };
+}
+
 export function formatDuration(ms) {
   const totalSec = Math.max(0, Math.floor(ms / 1000));
   const hrs = Math.floor(totalSec / 3600);

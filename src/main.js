@@ -5,6 +5,7 @@ import { Geolocation } from '@capacitor/geolocation';
 import { Capacitor, registerPlugin } from '@capacitor/core';
 import { initSpeedGauge, updateSpeedGauge } from './gauge.js';
 import {
+  createSpeedEstimator,
   haversineKm,
   smoothSpeedKmh,
   formatClockFull,
@@ -117,7 +118,6 @@ const state = {
   source: null, // null | 'gps' | 'demo'
   clearWatch: null,
   lastFixTs: 0,
-  prevFix: null,
   wakeLock: null,
   awake: false,
 
@@ -222,6 +222,7 @@ let selectedPttMode = 'primary';
 let rankKey = 'distanceKm';
 const pageStack = [];
 let gpsToken = 0;
+let estimateSpeed = createSpeedEstimator();
 let social = null;
 let rankToken = 0;
 let lanHostRunning = false;
@@ -607,7 +608,6 @@ function pauseRide() {
 async function resumeRide() {
   // Wherever the bike moved while paused is not part of the ride
   state.lastPoint = null;
-  state.prevFix = null;
   state.prevSpeedSample = null;
   state.drag.armed = false;
   state.drag.startedAt = null;
@@ -679,7 +679,6 @@ function resetTelemetry() {
   state.startedAt = null;
   state.currentSpeedKmh = 0;
   state.prevSpeedSample = null;
-  state.prevFix = null;
   state.maxSpeedKmh = 0;
   state.distanceKm = 0;
   state.movingMs = 0;
@@ -731,15 +730,10 @@ function sharingPosition() {
   return !!settings.shareLocation && intercom.isConnected();
 }
 
-function noteMyPosition({ latitude, longitude, speed, accuracy }) {
+function noteMyPosition({ latitude, longitude, accuracy }, estKmh) {
   if (state.isDemo || accuracy > 200) return;
   const at = Date.now();
-  let kmh = typeof speed === 'number' && speed > 0 ? speed * 3.6 : 0;
-  if (state.status === 'riding') kmh = state.currentSpeedKmh;
-  else if (typeof speed !== 'number' && myPos && at > myPos.at) {
-    kmh = haversineKm(myPos.lat, myPos.lon, latitude, longitude) / ((at - myPos.at) / 3600000);
-    if (kmh < 4 || kmh > 250) kmh = 0; // standing still, the fix wobbles
-  }
+  const kmh = state.status === 'riding' ? state.currentSpeedKmh : estKmh;
   myPos = { lat: latitude, lon: longitude, kmh, at };
   shareMyPosition();
 }
@@ -779,8 +773,11 @@ async function startGps() {
         gpsDenied();
         return;
       }
+      if (perm.location !== 'granted') toast('Bật "Vị trí chính xác" trong quyền của EVband để đo tốc độ.');
+      // On Android the plugin uses `timeout` as the time between two fixes
+      const android = Capacitor.getPlatform() === 'android';
       const id = await Geolocation.watchPosition(
-        { enableHighAccuracy: true, timeout: 8000, maximumAge: 0 },
+        { enableHighAccuracy: true, timeout: android ? 1000 : 8000, minimumUpdateInterval: 500, maximumAge: 0 },
         (pos, err) => {
           if (token !== gpsToken) return;
           if (err) setGpsError('Dò sóng');
@@ -807,6 +804,7 @@ async function startGps() {
 
 function stopLocationSource() {
   gpsToken += 1;
+  estimateSpeed = createSpeedEstimator();
   myPos = null;
   demoSimulator.stop();
   state.clearWatch?.();
@@ -833,12 +831,15 @@ function handlePosition(pos) {
     gpsBadge.className =
       acc <= 12 ? 'gps-pill good' : acc <= 35 ? 'gps-pill fair' : 'gps-pill poor';
   }
-  noteMyPosition(pos.coords);
+  const estKmh = estimateSpeed({ lat: latitude, lon: longitude, ts: now, accuracy, mps: speed });
+  noteMyPosition(pos.coords, estKmh);
   if (!state.isDemo && typeof accuracy === 'number' && accuracy > 60) {
     return;
   }
 
-  state.lastFixTs = Date.now();
+  const fixAt = Date.now();
+  if (state.lastFixTs) state.fixGapMs = fixAt - state.lastFixTs;
+  state.lastFixTs = fixAt;
   riderMarker.setLatLng([latitude, longitude]);
   if (state.followMap) {
     map.setView([latitude, longitude], Math.max(map.getZoom(), 15), { animate: true });
@@ -848,17 +849,7 @@ function handlePosition(pos) {
   }
   if (state.status !== 'riding') return;
 
-  // Speed estimate between two consecutive fixes, for devices that report none
-  let fallbackKmh = 0;
-  if (state.prevFix && now > state.prevFix.ts) {
-    fallbackKmh =
-      haversineKm(state.prevFix.lat, state.prevFix.lon, latitude, longitude) /
-      ((now - state.prevFix.ts) / 3600000);
-    if (fallbackKmh > 250) fallbackKmh = 0;
-  }
-  state.prevFix = { lat: latitude, lon: longitude, ts: now };
-
-  const kmh = smoothSpeedKmh(state.currentSpeedKmh, speed, fallbackKmh);
+  const kmh = smoothSpeedKmh(state.currentSpeedKmh, null, estKmh);
   state.currentSpeedKmh = kmh;
 
   // Longitudinal G-force & harsh accel/brake detection
@@ -925,7 +916,7 @@ function updateMovingClock() {
   if (state.status !== 'riding') return;
   const now = Date.now();
   // No GPS fix for a while: do not keep showing a frozen speed
-  if (state.currentSpeedKmh > 0 && now - state.lastFixTs > 6000) {
+  if (state.currentSpeedKmh > 0 && now - state.lastFixTs > Math.min(20000, Math.max(6000, (state.fixGapMs || 0) * 2))) {
     state.currentSpeedKmh = 0;
     state.prevSpeedSample = null;
     updateSpeedUI(0);
