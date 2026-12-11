@@ -6,6 +6,7 @@ import { Capacitor, registerPlugin } from '@capacitor/core';
 import { initSpeedGauge, updateSpeedGauge } from './gauge.js';
 import {
   createSpeedEstimator,
+  createTopSpeed,
   haversineKm,
   smoothSpeedKmh,
   formatClockFull,
@@ -223,6 +224,7 @@ let rankKey = 'distanceKm';
 const pageStack = [];
 let gpsToken = 0;
 let estimateSpeed = createSpeedEstimator();
+let holdTopSpeed = createTopSpeed();
 let social = null;
 let rankToken = 0;
 let lanHostRunning = false;
@@ -681,6 +683,7 @@ function resetTelemetry() {
   state.prevSpeedSample = null;
   state.maxSpeedKmh = 0;
   state.distanceKm = 0;
+  holdTopSpeed = createTopSpeed();
   state.movingMs = 0;
   state.lastPoint = null;
   state.track = [];
@@ -869,9 +872,10 @@ function handlePosition(pos) {
   }
   state.prevSpeedSample = { kmh, ts: now };
 
-  if (kmh > state.maxSpeedKmh) {
-    state.maxSpeedKmh = kmh;
-    statMaxSpeedEl.textContent = String(Math.round(kmh));
+  const topKmh = holdTopSpeed(kmh, now, accuracy ?? 0);
+  if (topKmh > state.maxSpeedKmh) {
+    state.maxSpeedKmh = topKmh;
+    statMaxSpeedEl.textContent = String(Math.round(topKmh));
   }
 
   // Distance is measured from the last recorded point, and the point only moves
@@ -882,8 +886,10 @@ function handlePosition(pos) {
     if (deltaKm >= 0.004 && kmh >= 1.5) {
       record = true;
       const hours = (now - state.lastPoint.ts) / 3600000;
-      // Gaps (tunnels) count as long as the implied speed is believable
-      if (hours > 0 && deltaKm / hours < 250) {
+      const implied = deltaKm / hours;
+      if (!(hours > 0) || (hours * 3600 < 5 && implied > kmh * 2 + 20)) {
+        record = false; // the position jumped; the next fixes tell where the bike is
+      } else if (implied < 250) { // a gap (tunnel) counts too
         state.distanceKm += deltaKm;
         statDistanceEl.textContent = state.distanceKm.toFixed(2);
       }
