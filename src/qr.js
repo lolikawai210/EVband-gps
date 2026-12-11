@@ -83,6 +83,18 @@ async function drawScaled(file, maxSide) {
   }
 }
 
+/** Square 320 px portrait cut from the middle of a photo. */
+export async function compressAvatar(file) {
+  const { canvas } = await drawScaled(file, 1280);
+  const side = Math.min(canvas.width, canvas.height);
+  const out = document.createElement('canvas');
+  out.width = out.height = 320;
+  out
+    .getContext('2d')
+    .drawImage(canvas, (canvas.width - side) / 2, (canvas.height - side) / 2, side, side, 0, 0, 320, 320);
+  return new Promise((ok, fail) => out.toBlob((b) => (b ? ok(b) : fail(new Error('encode'))), 'image/jpeg', 0.85));
+}
+
 /** Shrink to a JPEG under 1 MB. Re-encoding also strips the photo's hidden GPS data. */
 export async function compressPhoto(file) {
   for (const [side, quality] of [[1280, 0.82], [1280, 0.65], [960, 0.6], [720, 0.5]]) {

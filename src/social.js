@@ -3,7 +3,7 @@ import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
 import { esc, toast } from './ui.js';
 import { levelOf, badgeHtml } from './levels.js';
 import { inviteText, parseInvite } from './roomCrypto.js';
-import { friendQrSvg, parseFriendCode, startScanner, scanImageFile, compressPhoto } from './qr.js';
+import { friendQrSvg, parseFriendCode, startScanner, scanImageFile, compressPhoto, compressAvatar } from './qr.js';
 
 const $ = (id) => document.getElementById(id);
 const PAGE = 20;
@@ -39,10 +39,17 @@ export function initSocial({ openPage, closePage, getProfile, getLastPosition, j
   let photo = null;
   let photoUrl = '';
   let attachCoords = null;
+  let audience = 'public';
   let authMode = 'in';
 
   const isFriend = (id) => friends.some((f) => f.id === id && f.status === 'friend');
-  const avatar = (name) => `<div class="avatar sm" aria-hidden="true">${esc((name || 'R')[0].toUpperCase())}</div>`;
+  const avatarUrl = (path) => sb.storage.from('avatars').getPublicUrl(path).data.publicUrl;
+  const avatarImg = (path) => (path ? `<img src="${esc(avatarUrl(path))}" alt="" />` : '');
+  const avatar = (name, path) =>
+    `<div class="avatar sm" aria-hidden="true">${esc((name || 'R')[0].toUpperCase())}${avatarImg(path)}</div>`;
+  // The server may not have run supabase/nang-cap-2.sql yet
+  const upgraded = () => !!me && 'avatar_path' in me;
+  const bucketOf = (audience) => (audience === 'friends' ? 'posts-private' : 'posts');
   const when = (iso) =>
     new Date(iso).toLocaleString('vi-VN', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
 
@@ -202,7 +209,7 @@ export function initSocial({ openPage, closePage, getProfile, getLastPosition, j
   async function loadFriends() {
     if (!user) return;
     const uid = user.id;
-    const cols = 'id,name,vehicle,total_km';
+    const cols = `id,name,vehicle,total_km${upgraded() ? ',avatar_path' : ''}`;
     const data = await run(
       sb.from('friendships').select(`a,b,status,pa:profiles!friendships_a_fkey(${cols}),pb:profiles!friendships_b_fkey(${cols})`),
       'Không tải được danh sách bạn.'
@@ -269,7 +276,7 @@ export function initSocial({ openPage, closePage, getProfile, getLastPosition, j
             }[f.status];
             const tag = f.status === 'friend' ? 'button' : 'div';
             return `<${tag} class="friend-row" ${tag === 'button' ? `type="button" data-chat="${f.id}"` : ''}>
-              ${avatar(f.name)}<span><b>${esc(f.name)}</b><small>${esc(f.vehicle || 'Chưa có xe')}</small></span>${actions}</${tag}>`;
+              ${avatar(f.name, f.avatar_path)}<span><b>${esc(f.name)}</b><small>${esc(f.vehicle || 'Chưa có xe')}</small></span>${actions}</${tag}>`;
           })
           .join('')
       : '<p class="empty-msg">Chưa có bạn nào. Quét mã QR của bạn bè để kết bạn nhé.</p>';
@@ -338,7 +345,7 @@ export function initSocial({ openPage, closePage, getProfile, getLastPosition, j
     $('invite-list').innerHTML = list.length
       ? list
           .map(
-            (f) => `<div class="friend-row">${avatar(f.name)}<span><b>${esc(f.name)}</b><small>${esc(f.vehicle || '')}</small></span><button class="chip solid" data-invite="${f.id}" type="button">Mời</button></div>`
+            (f) => `<div class="friend-row">${avatar(f.name, f.avatar_path)}<span><b>${esc(f.name)}</b><small>${esc(f.vehicle || '')}</small></span><button class="chip solid" data-invite="${f.id}" type="button">Mời</button></div>`
           )
           .join('')
       : '<p class="empty-msg">Chưa có bạn nào. Kết bạn bằng mã QR ở tab Cộng đồng nhé.</p>';
@@ -402,7 +409,9 @@ export function initSocial({ openPage, closePage, getProfile, getLastPosition, j
     const token = ++feedToken;
     let q = sb
       .from('posts')
-      .select('id,author,image_path,caption,place,lat,lon,created_at,profile:profiles!posts_author_fkey(name,vehicle,total_km),likes(user_id)')
+      .select(
+        `id,author,image_path,caption,place,lat,lon,created_at,${upgraded() ? 'audience,' : ''}profile:profiles!posts_author_fkey(name,vehicle,total_km${upgraded() ? ',avatar_path' : ''}),likes(user_id)`
+      )
       .order('id', { ascending: false })
       .limit(PAGE);
     if (feedScope === 'friends') q = q.in('author', [user.id, ...friends.filter((f) => f.status === 'friend').map((f) => f.id)]);
@@ -410,6 +419,15 @@ export function initSocial({ openPage, closePage, getProfile, getLastPosition, j
     if (more && posts.length) q = q.lt('id', posts[posts.length - 1].id);
     const data = await run(q, 'Không tải được bảng tin.');
     if (!data || token !== feedToken) return;
+    // Friends-only photos open through links that expire after an hour
+    const locked = data.filter((p) => p.audience === 'friends');
+    if (locked.length) {
+      const { data: signed } = await sb.storage.from('posts-private').createSignedUrls(locked.map((p) => p.image_path), 3600);
+      if (token !== feedToken) return;
+      locked.forEach((p) => {
+        p.url = signed?.find((x) => x.path === p.image_path)?.signedUrl || '';
+      });
+    }
     posts = more ? [...posts, ...data] : data;
     renderFeed(data.length === PAGE);
   }
@@ -425,8 +443,8 @@ export function initSocial({ openPage, closePage, getProfile, getLastPosition, j
             const mine = p.author === user.id;
             const hasMap = typeof p.lat === 'number' && typeof p.lon === 'number';
             return `<article class="post" data-post="${p.id}">
-              <header>${avatar(p.profile.name)}<span><b>${esc(p.profile.name)}</b> ${badgeHtml(levelOf(Number(p.profile.total_km)).cur)}<small>${esc(when(p.created_at))}</small></span></header>
-              <img src="${esc(imageUrl(p.image_path))}" alt="${esc(p.caption || `Ảnh của ${p.profile.name}`)}" loading="lazy" />
+              <header>${avatar(p.profile.name, p.profile.avatar_path)}<span><b>${esc(p.profile.name)}</b> ${badgeHtml(levelOf(Number(p.profile.total_km)).cur)}<small>${esc(when(p.created_at))} · ${p.audience === 'friends' ? '👥 Bạn bè' : '🌐 Mọi người'}</small></span></header>
+              <img src="${esc(p.url ?? imageUrl(p.image_path))}" alt="${esc(p.caption || `Ảnh của ${p.profile.name}`)}" loading="lazy" />
               <div class="post-body">
                 ${p.place ? `<button class="place" data-place="${esc(p.place)}" type="button">📍 ${esc(p.place)}</button>` : ''}
                 ${hasMap ? `<a class="place" href="https://www.google.com/maps/search/?api=1&query=${p.lat},${p.lon}" target="_blank" rel="noopener noreferrer">Chỉ đường</a>` : ''}
@@ -471,7 +489,7 @@ export function initSocial({ openPage, closePage, getProfile, getLastPosition, j
     } else if (e.target.closest('[data-delete]')) {
       if (!window.confirm('Xóa bài này?')) return;
       if (!(await run(sb.from('posts').delete().eq('id', id), 'Chưa xóa được.'))) return;
-      sb.storage.from('posts').remove([post.image_path]);
+      sb.storage.from(bucketOf(post.audience)).remove([post.image_path]);
       posts = posts.filter((p) => p !== post);
       renderFeed(!!$('feed-more'));
     } else if (e.target.closest('[data-report]')) {
@@ -485,10 +503,50 @@ export function initSocial({ openPage, closePage, getProfile, getLastPosition, j
     photo = null;
     attachCoords = null;
     $('compose-form').reset();
+    setAudience('public');
     $('compose-preview').classList.add('hidden');
     $('compose-pick-label').classList.remove('hidden');
     if (photoUrl) URL.revokeObjectURL(photoUrl);
     photoUrl = '';
+  }
+
+  function setAudience(value) {
+    audience = value;
+    document.querySelectorAll('[data-audience]').forEach((b) => b.classList.toggle('active', b.dataset.audience === value));
+    $('compose-hint').textContent =
+      value === 'friends' ? 'Chỉ bạn bè của bạn xem được.' : 'Mọi người dùng EVband đã đăng nhập đều xem được.';
+  }
+
+  // ---------- Profile picture ----------
+  function renderAvatar() {
+    const btn = $('btn-qr');
+    btn.querySelector('img')?.remove();
+    if (me?.avatar_path) btn.insertAdjacentHTML('beforeend', avatarImg(me.avatar_path));
+  }
+
+  async function pickAvatar(e) {
+    const file = e.target.files[0];
+    e.target.value = '';
+    if (!file || !user || !me) return;
+    const uid = user.id;
+    let blob;
+    try {
+      blob = await compressAvatar(file);
+    } catch {
+      toast('Không đọc được ảnh này.');
+      return;
+    }
+    toast('Đang tải ảnh lên...');
+    const path = `${uid}/${crypto.randomUUID()}.jpg`;
+    const up = await run(sb.storage.from('avatars').upload(path, blob, { contentType: 'image/jpeg' }), 'Chưa tải được ảnh lên.');
+    if (!up) return;
+    const ok = await run(sb.from('profiles').update({ avatar_path: path }).eq('id', uid), 'Chưa đổi được ảnh đại diện.');
+    if (!ok || user?.id !== uid) return;
+    if (me.avatar_path) sb.storage.from('avatars').remove([me.avatar_path]);
+    me.avatar_path = path;
+    renderAvatar();
+    renderQr();
+    toast('Đã đổi ảnh đại diện');
   }
 
   async function pickPhoto(e) {
@@ -514,10 +572,15 @@ export function initSocial({ openPage, closePage, getProfile, getLastPosition, j
       toast('Chọn một tấm ảnh trước nhé.');
       return;
     }
+    if (audience === 'friends' && !upgraded()) {
+      toast('Máy chủ chưa nâng cấp nên chưa đăng riêng cho bạn bè được.');
+      return;
+    }
     const btn = $('compose-submit');
     btn.disabled = true;
-    const path = `${user.id}/${Date.now()}.jpg`;
-    const up = await run(sb.storage.from('posts').upload(path, photo, { contentType: 'image/jpeg' }), 'Chưa tải được ảnh lên.');
+    const who = audience;
+    const path = `${user.id}/${crypto.randomUUID()}.jpg`;
+    const up = await run(sb.storage.from(bucketOf(who)).upload(path, photo, { contentType: 'image/jpeg' }), 'Chưa tải được ảnh lên.');
     const ok =
       up &&
       (await run(
@@ -526,7 +589,8 @@ export function initSocial({ openPage, closePage, getProfile, getLastPosition, j
           caption: $('compose-caption').value.trim(),
           place: $('compose-place').value.trim().replace(/\s+/g, ' '),
           lat: attachCoords?.lat ?? null,
-          lon: attachCoords?.lon ?? null
+          lon: attachCoords?.lon ?? null,
+          ...(who === 'friends' ? { audience: who } : {})
         }),
         'Chưa đăng được bài.'
       ));
@@ -551,7 +615,7 @@ export function initSocial({ openPage, closePage, getProfile, getLastPosition, j
     if (!me) return;
     const { cur } = levelOf(Number(me.total_km));
     $('qr-card').innerHTML = `
-      ${avatar(me.name)}
+      ${avatar(me.name, me.avatar_path)}
       <h3>${esc(me.name)}</h3>
       <p>${badgeHtml(cur)} ${esc(me.vehicle)}</p>
       <div class="qr-box">${friendQrSvg(me.code)}</div>
@@ -608,6 +672,7 @@ export function initSocial({ openPage, closePage, getProfile, getLastPosition, j
     $('account-label').textContent = user ? accountName() : 'Đăng nhập / Đăng ký';
     $('row-logout').classList.toggle('hidden', !user);
     if (!user) $('feed').innerHTML = '';
+    renderAvatar();
     renderFriends();
     renderQr();
   }
@@ -671,6 +736,13 @@ export function initSocial({ openPage, closePage, getProfile, getLastPosition, j
     openPage('page-compose');
   });
   $('compose-photo').addEventListener('change', pickPhoto);
+  document.querySelectorAll('[data-audience]').forEach((b) => b.addEventListener('click', () => setAudience(b.dataset.audience)));
+  $('row-avatar').addEventListener('click', () => {
+    if (needLogin()) return;
+    if (!upgraded()) toast('Máy chủ chưa nâng cấp nên chưa đặt ảnh đại diện được.');
+    else $('avatar-file').click();
+  });
+  $('avatar-file').addEventListener('change', pickAvatar);
   $('compose-form').addEventListener('submit', submitPost);
   $('compose-gps').addEventListener('change', async (e) => {
     attachCoords = null;

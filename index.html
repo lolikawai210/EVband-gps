@@ -196,6 +196,8 @@
       </div>
       <div class="card menu">
         <button id="row-account" class="menu-row" type="button"><svg class="ico " aria-hidden="true"><use href="#i-user"/></svg><span>Tài khoản</span><em id="account-label"></em><svg class="ico chev" aria-hidden="true"><use href="#i-next"/></svg></button>
+        <button id="row-avatar" class="menu-row" type="button"><svg class="ico" aria-hidden="true"><use href="#i-cam"/></svg><span>Ảnh đại diện</span><svg class="ico chev" aria-hidden="true"><use href="#i-next"/></svg></button>
+        <input id="avatar-file" class="hidden" type="file" accept="image/*" />
         <button id="row-qr" class="menu-row" type="button"><svg class="ico " aria-hidden="true"><use href="#i-qr"/></svg><span>Danh thiếp QR của tôi</span><svg class="ico chev" aria-hidden="true"><use href="#i-next"/></svg></button>
         <button id="row-friends" class="menu-row" type="button"><svg class="ico " aria-hidden="true"><use href="#i-chat"/></svg><span>Bạn bè &amp; tin nhắn</span><svg class="ico chev" aria-hidden="true"><use href="#i-next"/></svg></button>
       </div>
@@ -391,9 +393,12 @@
       <label class="photo-pick"><img id="compose-preview" class="hidden" alt="Ảnh đã chọn" /><span id="compose-pick-label"><svg class="ico " aria-hidden="true"><use href="#i-cam"/></svg>Chọn ảnh</span><input id="compose-photo" type="file" accept="image/*" /></label>
       <label class="field"><span>Điểm đến</span><input id="compose-place" type="text" maxlength="60" placeholder="VD: Đèo Hải Vân" /></label>
       <label class="field"><span>Chú thích</span><textarea id="compose-caption" rows="3" maxlength="500" placeholder="Chuyến đi thế nào?"></textarea></label>
+      <div class="field"><span>Ai xem được</span>
+        <div class="segmented wide" role="group" aria-label="Ai xem được"><button class="active" data-audience="public" type="button">Mọi người</button><button data-audience="friends" type="button">Bạn bè</button></div>
+      </div>
       <label class="set-row round"><span>Gắn vị trí hiện tại để bạn bè chỉ đường</span><input id="compose-gps" class="switch" type="checkbox" /></label>
       <button id="compose-submit" class="btn dark" type="submit">Đăng</button>
-      <p class="hint center">Mọi người dùng EVband đã đăng nhập đều xem được.</p>
+      <p id="compose-hint" class="hint center">Mọi người dùng EVband đã đăng nhập đều xem được.</p>
     </form>
   </section>
 

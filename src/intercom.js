@@ -4,7 +4,8 @@ import { createRoomCipher } from './roomCrypto.js';
 
 const LanRelay = registerPlugin('LanRelay');
 
-const DEFAULT_MQTT_BROKER = 'wss://broker.emqx.io:8084/mqtt';
+// Both are used at the same time, so riders still hear each other when one is down
+const RELAYS = ['wss://broker.emqx.io:8084/mqtt', 'wss://broker.hivemq.com:8884/mqtt'];
 const RTC_CONFIG = {
   iceServers: [
     { urls: 'stun:stun.l.google.com:19302' },
@@ -59,7 +60,10 @@ export function createIntercomManager({
   let connectToken = 0;
 
   // Transport handles
-  let mqttClient = null;
+  let links = []; // MQTT clients, one per relay
+  let packetSeq = 0;
+  const seen = new Set(); // packets already handled (they arrive once per relay)
+  let hiddenAt = 0;
   let lanSocket = null;
   let heartbeatTimer = null;
   let pruneTimer = null;
@@ -141,6 +145,7 @@ export function createIntercomManager({
   function sendPacket(channel, payload) {
     const envelope = JSON.stringify({
       from: clientId,
+      id: ++packetSeq,
       name: nickname,
       room: roomCode,
       channel,
@@ -163,8 +168,8 @@ export function createIntercomManager({
   }
 
   function transmit(topic, text) {
-    if (mode === 'primary' && mqttClient && mqttClient.connected) {
-      mqttClient.publish(topic, text, { qos: 0 });
+    if (mode === 'primary') {
+      links.forEach((c) => c.connected && c.publish(topic, text, { qos: 0 }));
     } else if (mode === 'backup' && lanSocket && lanSocket.readyState === WebSocket.OPEN) {
       lanSocket.send(text);
     }
@@ -192,6 +197,12 @@ export function createIntercomManager({
       return;
     }
     if (!msg || msg.from === clientId || msg.room !== roomCode) return;
+    if (msg.id) {
+      const key = `${msg.from}:${msg.id}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      if (seen.size > 500) seen.delete(seen.values().next().value);
+    }
 
     const peer = ensurePeerRecord(msg.from, msg.name);
     peer.lastSeen = Date.now();
@@ -417,7 +428,6 @@ export function createIntercomManager({
     room,
     name,
     password,
-    brokerUrl,
     lanAddress
   }) {
     await disconnect();
@@ -455,41 +465,8 @@ export function createIntercomManager({
     }
 
     if (mode === 'primary') {
-      const url = (brokerUrl || DEFAULT_MQTT_BROKER).trim();
       onStatusChange({ state: 'connecting', label: 'Đang kết nối 4G...', mode });
-      const client = mqtt.connect(url, {
-        clientId,
-        clean: true,
-        reconnectPeriod: 3000,
-        connectTimeout: 8000
-      });
-
-      mqttClient = client;
-
-      // Handlers ignore events from a client that was already replaced
-      client.on('connect', () => {
-        if (mqttClient !== client) return;
-        connected = true;
-        client.subscribe(cipher ? `evband/v2/${cipher.topic}/#` : `evband/v1/${roomCode}/#`);
-        onStatusChange({ state: 'connected', label: `Online 4G • Phòng ${roomCode}`, mode });
-        sendPacket('hello', { name: nickname });
-        log(`Đã vào phòng 4G "${roomCode}"`);
-      });
-
-      client.on('message', (_topic, payloadBuf) => {
-        if (mqttClient === client) receive(payloadBuf.toString());
-      });
-
-      client.on('error', (err) => {
-        if (mqttClient !== client) return;
-        log(`Lỗi kết nối 4G: ${err?.message || 'Không rõ'}`);
-      });
-
-      client.on('close', () => {
-        if (mqttClient === client && connected) {
-          onStatusChange({ state: 'reconnecting', label: 'Đang nối lại 4G...', mode });
-        }
-      });
+      links = RELAYS.map(openLink);
     } else {
       const rawHost = (lanAddress || '192.168.43.1').trim();
       const wsUrl = rawHost.startsWith('ws://') || rawHost.startsWith('wss://')
@@ -552,6 +529,60 @@ export function createIntercomManager({
     }, 5000);
   }
 
+  function openLink(url) {
+    const client = mqtt.connect(url, {
+      clientId,
+      clean: true,
+      keepalive: 30,
+      reconnectPeriod: 2000,
+      connectTimeout: 8000
+    });
+    // Handlers ignore events from a client that was already replaced
+    const current = () => links.includes(client);
+
+    client.on('connect', () => {
+      if (!current()) return;
+      const first = !links.some((c) => c !== client && c.connected);
+      client.subscribe(cipher ? `evband/v2/${cipher.topic}/#` : `evband/v1/${roomCode}/#`);
+      connected = true;
+      if (first) {
+        onStatusChange({ state: 'connected', label: `Online 4G • Phòng ${roomCode}`, mode });
+        log(`Đã vào phòng 4G "${roomCode}"`);
+      }
+      sendPacket('hello', { name: nickname });
+    });
+    client.on('message', (_topic, buf) => {
+      if (current()) receive(buf.toString());
+    });
+    client.on('error', () => {}); // "close" follows and reports it
+    client.on('close', () => {
+      if (!current() || links.some((c) => c.connected)) return;
+      onStatusChange(
+        connected
+          ? { state: 'reconnecting', label: 'Đang nối lại 4G...', mode }
+          : { state: 'connecting', label: 'Đang kết nối 4G...', mode }
+      );
+      log('Mạng chập chờn, app đang tự nối lại...');
+    });
+    return client;
+  }
+
+  /** Phones cut the network of apps in background: start over instead of waiting for a timeout. */
+  function reopenLinks() {
+    if (mode !== 'primary' || !links.length) return;
+    const old = links;
+    links = [];
+    old.forEach((c) => c.end(true));
+    links = RELAYS.map(openLink);
+    if (connected) onStatusChange({ state: 'reconnecting', label: 'Đang nối lại 4G...', mode });
+  }
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') hiddenAt = Date.now();
+    else if (hiddenAt && Date.now() - hiddenAt > 15000) reopenLinks();
+  });
+  window.addEventListener('online', reopenLinks);
+
   function releaseMic() {
     localStream?.getTracks().forEach((t) => t.stop());
     localStream = null;
@@ -582,12 +613,9 @@ export function createIntercomManager({
       clearInterval(pruneTimer);
       pruneTimer = null;
     }
-    if (mqttClient) {
-      try {
-        mqttClient.end(); // graceful, so the "bye" packet still goes out
-      } catch {}
-      mqttClient = null;
-    }
+    const closing = links;
+    links = [];
+    closing.forEach((c) => c.end()); // graceful, so the "bye" packet still goes out
     if (lanSocket) {
       try {
         lanSocket.close();
