@@ -1,6 +1,4 @@
 import { createClient } from '@supabase/supabase-js';
-import { Capacitor } from '@capacitor/core';
-import { App } from '@capacitor/app';
 import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
 import { esc, toast } from './ui.js';
 import { levelOf, badgeHtml } from './levels.js';
@@ -9,10 +7,10 @@ import { friendQrSvg, parseFriendCode, startScanner, scanImageFile, compressPhot
 
 const $ = (id) => document.getElementById(id);
 const PAGE = 20;
-// Where Google / Facebook send the user back to; must be allowed in
-// Supabase > Authentication > URL Configuration
-const APP_REDIRECT = 'com.evband.gps://auth';
-const PROVIDERS = ['google', 'facebook'];
+// Supabase accounts need an email. A username becomes an address on the reserved
+// ".invalid" domain, which can never belong to anyone or receive mail.
+const USER_DOMAIN = '@user.evband.invalid';
+const USERNAME = /^[a-z0-9_]{3,20}$/;
 
 /**
  * Community: optional login, friends by QR, chat and a photo feed.
@@ -24,7 +22,7 @@ export function initSocial({ openPage, closePage, getProfile, getLastPosition, j
   const dev = import.meta.env.DEV ? JSON.parse(localStorage.getItem('evband_dev_server') || 'null') : null;
   const url = dev?.url || SUPABASE_URL;
   const key = dev?.key || SUPABASE_KEY;
-  const sb = url && key ? createClient(url, key, { auth: { flowType: 'pkce' } }) : null;
+  const sb = url && key ? createClient(url, key) : null;
 
   let user = null;
   let me = null; // my profiles row
@@ -116,9 +114,9 @@ export function initSocial({ openPage, closePage, getProfile, getLastPosition, j
   }
 
   const AUTH_ERRORS = [
-    [/invalid login/i, 'Email hoặc mật khẩu chưa đúng.'],
+    [/invalid login/i, 'Tên đăng nhập hoặc mật khẩu chưa đúng.'],
     [/not confirmed/i, 'Bạn cần bấm link xác nhận trong email trước.'],
-    [/already registered/i, 'Email này đã có tài khoản, hãy đăng nhập.'],
+    [/already registered/i, 'Tên hoặc email này đã có người dùng.'],
     [/password/i, 'Mật khẩu cần ít nhất 6 ký tự.'],
     [/rate limit|too many/i, 'Thử quá nhiều lần, chờ ít phút nhé.'],
     [/fetch|network/i, 'Không nối được máy chủ, kiểm tra mạng.']
@@ -127,14 +125,27 @@ export function initSocial({ openPage, closePage, getProfile, getLastPosition, j
   async function submitAuth(e) {
     e.preventDefault();
     if (!sb) return;
-    const email = $('auth-email').value.trim();
+    const login = $('auth-email').value.trim().toLowerCase();
+    const isEmail = login.includes('@');
+    if (!isEmail && !USERNAME.test(login)) {
+      $('auth-msg').textContent = 'Tên đăng nhập gồm 3-20 chữ không dấu, số hoặc dấu _';
+      return;
+    }
+    const email = isEmail ? login : login + USER_DOMAIN;
     const password = $('auth-pass').value;
     const btn = $('auth-submit');
     btn.disabled = true;
+    if (authMode === 'up' && !isEmail && (await emailConfirmRequired())) {
+      btn.disabled = false;
+      $('auth-msg').textContent = 'Máy chủ đang bắt xác nhận email nên chưa đăng ký bằng tên được. Bạn dùng Gmail nhé.';
+      return;
+    }
+    const nick = getProfile().name;
+    const name = nick === 'Rider' && !isEmail ? login.slice(0, 18) : nick;
     const { data, error } =
       authMode === 'in'
         ? await sb.auth.signInWithPassword({ email, password })
-        : await sb.auth.signUp({ email, password, options: { data: { name: getProfile().name } } });
+        : await sb.auth.signUp({ email, password, options: { data: { name } } });
     btn.disabled = false;
     if (error) {
       const known = AUTH_ERRORS.find(([re]) => re.test(error.message));
@@ -152,62 +163,17 @@ export function initSocial({ openPage, closePage, getProfile, getLastPosition, j
     toast('Đã đăng nhập');
   }
 
-  // ---------- Google / Facebook ----------
-  /** Show only the buttons that are switched on in Supabase, so turning one on needs no new build. */
-  async function showProviders() {
-    const box = $('auth-social');
-    if (!sb || !box.classList.contains('hidden')) return;
+  /** While Supabase confirms emails, a username account could never be activated. */
+  async function emailConfirmRequired() {
     try {
       const res = await fetch(`${url}/auth/v1/settings`, { headers: { apikey: key } });
-      const { external } = await res.json();
-      let any = false;
-      box.querySelectorAll('[data-provider]').forEach((btn) => {
-        const on = PROVIDERS.includes(btn.dataset.provider) && external?.[btn.dataset.provider] === true;
-        btn.classList.toggle('hidden', !on);
-        any = any || on;
-      });
-      box.classList.toggle('hidden', !any);
+      return (await res.json()).mailer_autoconfirm === false;
     } catch {
-      // Offline: email login reports the network problem itself
+      return false; // offline: signing up reports the network problem itself
     }
   }
 
-  async function loginWith(provider) {
-    $('auth-msg').textContent = '';
-    const native = Capacitor.isNativePlatform();
-    const { data, error } = await sb.auth.signInWithOAuth({
-      provider,
-      options: { redirectTo: native ? APP_REDIRECT : window.location.origin, skipBrowserRedirect: true }
-    });
-    if (error || !data?.url) {
-      $('auth-msg').textContent = 'Chưa mở được trang đăng nhập.';
-      return;
-    }
-    // Inside the app Capacitor hands outside links to the system browser,
-    // which Google requires, and this page stays alive behind it
-    window.location.href = data.url;
-  }
-
-  let lastCode = '';
-  async function onAppUrl(link) {
-    if (!link?.startsWith(`${APP_REDIRECT}?`)) return;
-    const params = new URL(link).searchParams;
-    const code = params.get('code');
-    if (!code) {
-      $('auth-msg').textContent = 'Đăng nhập chưa hoàn tất, bạn thử lại nhé.';
-      return;
-    }
-    if (code === lastCode || user) return;
-    lastCode = code;
-    const flowId = params.get('sb_flow_id');
-    const { error } = await sb.auth.exchangeCodeForSession(code, flowId ? { flowId } : undefined);
-    if (error) {
-      $('auth-msg').textContent = 'Đăng nhập chưa thành công, bạn thử lại nhé.';
-      return;
-    }
-    if ($('page-auth').classList.contains('open')) closePage();
-    toast('Đã đăng nhập');
-  }
+  const accountName = () => (user?.email || '').replace(USER_DOMAIN, '');
 
   function setAuthMode(mode) {
     authMode = mode;
@@ -222,7 +188,6 @@ export function initSocial({ openPage, closePage, getProfile, getLastPosition, j
     if (user) return false;
     $('auth-msg').textContent = sb ? '' : 'Máy chủ cộng đồng chưa được bật trong bản app này.';
     $('auth-submit').disabled = !sb;
-    showProviders();
     openPage('page-auth');
     return true;
   }
@@ -640,7 +605,7 @@ export function initSocial({ openPage, closePage, getProfile, getLastPosition, j
   // ---------- Rendering & wiring ----------
   function renderAll() {
     document.body.classList.toggle('logged-in', !!user);
-    $('account-label').textContent = user ? user.email || me?.name || 'Đã đăng nhập' : 'Đăng nhập / Đăng ký';
+    $('account-label').textContent = user ? accountName() : 'Đăng nhập / Đăng ký';
     $('row-logout').classList.toggle('hidden', !user);
     if (!user) $('feed').innerHTML = '';
     renderFriends();
@@ -648,17 +613,13 @@ export function initSocial({ openPage, closePage, getProfile, getLastPosition, j
   }
 
   function openAccount() {
-    if (user) toast(`Đang đăng nhập: ${user.email || me?.name || ''}`);
+    if (user) toast(`Đang đăng nhập: ${accountName()}`);
     else needLogin();
   }
 
   ['feed-login', 'row-account', 'set-account'].forEach((id) => $(id).addEventListener('click', openAccount));
   $('row-logout').addEventListener('click', signOut);
   $('auth-form').addEventListener('submit', submitAuth);
-  $('auth-social').addEventListener('click', (e) => {
-    const btn = e.target.closest('[data-provider]');
-    if (btn && sb) loginWith(btn.dataset.provider);
-  });
   $('auth-switch').addEventListener('click', () => {
     $('auth-msg').textContent = '';
     setAuthMode(authMode === 'in' ? 'up' : 'in');
@@ -740,11 +701,6 @@ export function initSocial({ openPage, closePage, getProfile, getLastPosition, j
   if (sb) {
     // Never await Supabase calls inside this callback: it holds the auth lock
     sb.auth.onAuthStateChange((_event, session) => setTimeout(() => setSession(session), 0));
-    if (Capacitor.isNativePlatform()) {
-      App.addListener('appUrlOpen', ({ url: link }) => onAppUrl(link));
-      // The app may have been closed while the user was in the browser
-      App.getLaunchUrl().then((r) => onAppUrl(r?.url));
-    }
   }
 
   return {

@@ -338,16 +338,12 @@
     <header class="page-head"><button class="icon-btn" data-close-page type="button" aria-label="Quay lại"><svg class="ico " aria-hidden="true"><use href="#i-back"/></svg></button><h2 id="auth-title">Đăng nhập</h2><i></i></header>
     <form id="auth-form" class="stack pad">
       <div class="auth-logo num">EV<b>BAND</b></div>
-      <label class="field"><span>Email</span><input id="auth-email" type="email" autocomplete="email" required /></label>
+      <label class="field"><span>Tên đăng nhập hoặc Gmail</span><input id="auth-email" type="text" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" required /></label>
       <label class="field"><span>Mật khẩu</span><input id="auth-pass" type="password" minlength="6" autocomplete="current-password" required /></label>
       <p id="auth-msg" class="hint" role="alert"></p>
       <button id="auth-submit" class="btn dark" type="submit">Đăng nhập</button>
-      <div id="auth-social" class="auth-social hidden">
-        <p class="or"><span>hoặc</span></p>
-        <button class="btn-social hidden" data-provider="google" type="button"><svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.5 0 6.700 1.200 9.200 3.600l6.900-6.900C35.900 2.400 30.500 0 24 0 14.600 0 6.500 5.400 2.600 13.200l8 6.200C12.400 13.700 17.700 9.500 24 9.500z"/><path fill="#4285F4" d="M47 24.500c0-1.600-.2-3.100-.4-4.500H24v9h12.900c-.6 3-2.300 5.500-4.800 7.200l7.700 6C44.400 38 47 31.800 47 24.500z"/><path fill="#FBBC05" d="M10.500 28.600c-.5-1.500-.8-3-.8-4.600s.3-3.100.8-4.600l-8-6.200C.9 16.500 0 20.100 0 24s.9 7.500 2.600 10.800z"/><path fill="#34A853" d="M24 48c6.500 0 11.900-2.100 15.900-5.800l-7.700-6c-2.200 1.400-4.900 2.300-8.200 2.300-6.300 0-11.600-4.200-13.500-9.900l-8 6.200C6.500 42.600 14.600 48 24 48z"/></svg>Tiếp tục với Google</button>
-        <button class="btn-social hidden" data-provider="facebook" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#1877F2" d="M24 12a12 12 0 1 0-13.900 11.900v-8.400H7.100V12h3V9.400c0-3 1.800-4.700 4.500-4.700 1.300 0 2.700.2 2.700.2v3h-1.500c-1.500 0-2 .9-2 1.900V12h3.400l-.5 3.500h-2.800v8.400A12 12 0 0 0 24 12z"/></svg>Tiếp tục với Facebook</button>
-      </div>
       <button id="auth-switch" class="btn" type="button">Chưa có tài khoản? Đăng ký</button>
+      <p class="hint center">Đăng ký bằng tên thì không lấy lại được mật khẩu, nhớ giữ kỹ nhé.</p>
       <p class="hint center">Không đăng nhập vẫn dùng được đồng hồ, bản đồ và bộ đàm. Khi đăng nhập, tên, xe và tổng km của bạn sẽ hiện với người dùng khác.</p>
     </form>
   </section>
