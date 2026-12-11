@@ -1,0 +1,16 @@
+name: Đề xuất tính năng
+description: Bạn muốn app có thêm gì?
+title: "[Đề xuất] "
+labels: [enhancement]
+body:
+  - type: textarea
+    id: y-tuong
+    attributes:
+      label: Bạn muốn có gì?
+    validations:
+      required: true
+  - type: textarea
+    id: vi-sao
+    attributes:
+      label: Dùng trong lúc nào?
+      description: Giúp tụi mình hiểu vì sao tính năng này có ích

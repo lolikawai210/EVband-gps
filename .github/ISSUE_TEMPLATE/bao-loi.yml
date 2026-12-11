@@ -1,0 +1,39 @@
+name: Báo lỗi
+description: App chạy sai, bị văng, không bắt GPS...
+title: "[Lỗi] "
+labels: [bug]
+body:
+  - type: textarea
+    id: mo-ta
+    attributes:
+      label: Lỗi gì?
+      description: Kể ngắn gọn. Kéo ảnh chụp màn hình vào đây càng tốt, nhớ che thông tin riêng.
+    validations:
+      required: true
+  - type: textarea
+    id: cach-lam
+    attributes:
+      label: Làm sao để gặp lỗi?
+      placeholder: |
+        1. Mở tab ...
+        2. Bấm ...
+  - type: input
+    id: may
+    attributes:
+      label: Máy và hệ điều hành
+      placeholder: Samsung A12, Android 12
+    validations:
+      required: true
+  - type: input
+    id: phien-ban
+    attributes:
+      label: Phiên bản EVband
+      description: Số ở trang Releases lúc bạn tải
+      placeholder: v1.1.17
+  - type: checkboxes
+    id: da-thu
+    attributes:
+      label: Đã thử
+      options:
+        - label: Cập nhật lên bản mới nhất
+        - label: Bật quyền Vị trí chính xác (nếu lỗi GPS)

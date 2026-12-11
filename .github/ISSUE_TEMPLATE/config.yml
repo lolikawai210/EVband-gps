@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Hỏi đáp
+    url: https://github.com/lolikawai210/EVband-gps/discussions
+    about: Hỏi cách dùng, tám chuyện, khoe xe
+  - name: Báo lỗ hổng bảo mật
+    url: https://github.com/lolikawai210/EVband-gps/blob/main/SECURITY.md
+    about: Đừng báo công khai, xem cách gửi riêng

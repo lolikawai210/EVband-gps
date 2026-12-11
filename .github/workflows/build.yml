@@ -3,6 +3,12 @@ name: Build Android APK & iOS IPA
 on:
   push:
     branches: [ main, master ]
+    # Editing the project page does not need a new app version
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - '.github/ISSUE_TEMPLATE/**'
+      - '.github/FUNDING.yml'
   workflow_dispatch:
 
 jobs:
