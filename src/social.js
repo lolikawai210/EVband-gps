@@ -121,7 +121,8 @@ export function initSocial({ openPage, closePage, getProfile, getLastPosition, j
   }
 
   const AUTH_ERRORS = [
-    [/invalid login/i, 'Tên đăng nhập hoặc mật khẩu chưa đúng.'],
+    [/email address .* invalid|validate email/i, 'Máy chủ không nhận tên hoặc email này, bạn thử dùng Gmail nhé.'],
+    [/invalid login/i, 'Sai mật khẩu, hoặc chưa có tài khoản này. Nếu đã đăng ký bằng Gmail thì gõ đủ địa chỉ Gmail (tên hiển thị không dùng để đăng nhập được). Chưa có tài khoản thì bấm Đăng ký ở dưới.'],
     [/not confirmed/i, 'Bạn cần bấm link xác nhận trong email trước.'],
     [/already registered/i, 'Tên hoặc email này đã có người dùng.'],
     [/password/i, 'Mật khẩu cần ít nhất 6 ký tự.'],
@@ -159,6 +160,7 @@ export function initSocial({ openPage, closePage, getProfile, getLastPosition, j
       $('auth-msg').textContent = known ? known[1] : `Lỗi: ${error.message}`;
       return;
     }
+    localStorage.setItem('evband_last_login', login);
     $('auth-pass').value = '';
     if (!data.session) {
       $('auth-msg').textContent = 'Đã đăng ký! Mở email và bấm link xác nhận, rồi quay lại đăng nhập.';
@@ -190,11 +192,18 @@ export function initSocial({ openPage, closePage, getProfile, getLastPosition, j
     $('auth-pass').autocomplete = mode === 'in' ? 'current-password' : 'new-password';
   }
 
+  function showPassword(on) {
+    $('auth-pass').type = on ? 'text' : 'password';
+    $('auth-show').textContent = on ? 'Ẩn mật khẩu' : 'Hiện mật khẩu';
+  }
+
   /** Open the login page and report whether the caller may go on. */
   function needLogin() {
     if (user) return false;
     $('auth-msg').textContent = sb ? '' : 'Máy chủ cộng đồng chưa được bật trong bản app này.';
     $('auth-submit').disabled = !sb;
+    $('auth-email').value ||= localStorage.getItem('evband_last_login') || '';
+    showPassword(false);
     openPage('page-auth');
     return true;
   }
@@ -685,6 +694,7 @@ export function initSocial({ openPage, closePage, getProfile, getLastPosition, j
   ['feed-login', 'row-account', 'set-account'].forEach((id) => $(id).addEventListener('click', openAccount));
   $('row-logout').addEventListener('click', signOut);
   $('auth-form').addEventListener('submit', submitAuth);
+  $('auth-show').addEventListener('click', () => showPassword($('auth-pass').type === 'password'));
   $('auth-switch').addEventListener('click', () => {
     $('auth-msg').textContent = '';
     setAuthMode(authMode === 'in' ? 'up' : 'in');

@@ -436,6 +436,7 @@ body:not(.logged-in) .only-in, body.logged-in .only-out { display: none; }
 .auth-logo { text-align: center; font-size: 46px; padding: 26px 0 12px; }
 .auth-logo b { background: #1c1c1c; color: var(--yellow); padding: 0 10px; margin-left: 4px; border-radius: 6px; }
 #auth-form .field input, #compose-form .field input, #compose-form textarea, #qr-manual input { background: #fff; border: 1px solid #ddd; border-radius: 10px; min-height: 46px; padding: 10px 12px; font-size: 16px; color: var(--text); width: 100%; resize: vertical; }
+.link-btn { align-self: flex-end; min-height: 36px; padding: 0 4px; margin-top: -6px; font-size: 13px; color: #1a62a8; }
 #auth-msg:empty { display: none; }
 #auth-msg { color: #b3352c; }
 .btn:disabled { opacity: 0.45; }
