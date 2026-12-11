@@ -9,7 +9,7 @@ android {
         targetSdkVersion rootProject.ext.targetSdkVersion
         // Must grow with every build, or Android refuses to update the app
         versionCode 1000 + (System.getenv("GITHUB_RUN_NUMBER") ?: "0").toInteger()
-        versionName "1.1"
+        versionName "1.1." + (System.getenv("GITHUB_RUN_NUMBER") ?: "0")
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.

@@ -155,3 +155,45 @@ jobs:
         with:
           name: EVband-iOS-IPA
           path: EVband.ipa
+
+  # Puts every build of main on the Releases page
+  publish-release:
+    name: Publish to Releases
+    needs: [build-android, build-ios]
+    # GitHub sometimes has no Mac free: still release the APK without the IPA
+    if: ${{ always() && needs.build-android.result == 'success' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download builds
+        uses: actions/download-artifact@v4
+        with:
+          path: files
+
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: v1.1.${{ github.run_number }}
+          MESSAGE: ${{ github.event.head_commit.message }}
+        run: |
+          mkdir out
+          cp files/EVband-Android-APK/app-release.apk out/EVband.apk
+          if [ -f files/EVband-iOS-IPA/EVband.ipa ]; then cp files/EVband-iOS-IPA/EVband.ipa out/; fi
+          {
+            printf '%s\n' "$MESSAGE" | head -1
+            echo
+            echo "- **Android:** tải \`EVband.apk\` rồi cài đè bản cũ."
+            if [ -f out/EVband.ipa ]; then
+              echo "- **iPhone:** tải \`EVband.ipa\` rồi cài qua TrollStore hoặc Sideloadly."
+            else
+              echo "- **iPhone:** lần này GitHub chưa build được IPA."
+            fi
+          } > notes.md
+          # Re-running the same build replaces its files
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" out/* --clobber
+          else
+            gh release create "$TAG" out/* --target "$GITHUB_SHA" --title "EVband $TAG" --notes-file notes.md --latest
+          fi
