@@ -182,6 +182,87 @@ export function initSocial({ openPage, closePage, getProfile, getLastPosition, j
     }
   }
 
+  // ---------- Forgotten password: code sent by email ----------
+  let resetEmail = '';
+  let resetVerified = false; // the code was accepted; only the new password is missing
+  let resetTimer = null;
+
+  function openReset() {
+    if (!sb) return;
+    const login = $('auth-email').value.trim().toLowerCase();
+    $('reset-email').value = login.includes('@') ? login : '';
+    $('reset-msg').textContent =
+      login && !login.includes('@') ? 'Tài khoản đăng ký bằng tên không nhận được email. Chỉ tài khoản Gmail lấy lại được.' : '';
+    $('reset-form').classList.add('hidden');
+    resetVerified = false;
+    openPage('page-reset');
+  }
+
+  async function sendResetCode(e) {
+    e.preventDefault();
+    const email = $('reset-email').value.trim().toLowerCase();
+    if (email.endsWith(USER_DOMAIN)) return;
+    const btn = $('reset-send');
+    btn.disabled = true;
+    const { error } = await sb.auth.resetPasswordForEmail(email);
+    if (error) {
+      btn.disabled = false;
+      $('reset-msg').textContent = /rate|seconds|too many/i.test(error.message)
+        ? 'Máy chủ vừa gửi nhiều email quá, chờ một lúc rồi thử lại nhé.'
+        : /fetch|network/i.test(error.message)
+          ? 'Không nối được máy chủ, kiểm tra mạng.'
+          : 'Máy chủ chưa gửi được email tới địa chỉ này.';
+      return;
+    }
+    resetEmail = email;
+    resetVerified = false;
+    // The server never says whether the account exists, and neither do we
+    $('reset-msg').textContent = `Nếu ${email} có tài khoản, mã đã được gửi. Xem cả mục Spam nhé.`;
+    $('reset-form').classList.remove('hidden');
+    $('reset-code').value = '';
+    let left = 60;
+    clearInterval(resetTimer);
+    resetTimer = setInterval(() => {
+      left -= 1;
+      btn.disabled = left > 0;
+      btn.textContent = left > 0 ? `Gửi lại sau ${left}s` : 'Gửi lại mã';
+      if (left <= 0) clearInterval(resetTimer);
+    }, 1000);
+  }
+
+  async function saveNewPassword(e) {
+    e.preventDefault();
+    const btn = $('reset-save');
+    const fail = (text) => {
+      btn.disabled = false;
+      $('reset-msg').textContent = text;
+    };
+    btn.disabled = true;
+    if (!resetVerified) {
+      const token = $('reset-code').value.replace(/\s/g, '');
+      const { error } = await sb.auth.verifyOtp({ email: resetEmail, token, type: 'recovery' });
+      if (error) {
+        fail(/fetch|network/i.test(error.message) ? 'Không nối được máy chủ, kiểm tra mạng.' : 'Mã sai hoặc đã hết hạn, bấm Gửi lại mã nhé.');
+        return;
+      }
+      resetVerified = true; // codes work once: a retry must not send it again
+    }
+    const { error } = await sb.auth.updateUser({ password: $('reset-pass').value });
+    if (error) {
+      fail(/different|same/i.test(error.message) ? 'Mật khẩu mới phải khác mật khẩu cũ.' : 'Chưa đổi được mật khẩu, thử mật khẩu dài hơn nhé.');
+      return;
+    }
+    // Whoever knew the old password is out
+    sb.auth.signOut({ scope: 'others' });
+    btn.disabled = false;
+    resetVerified = false;
+    localStorage.setItem('evband_last_login', resetEmail);
+    $('reset-pass').value = '';
+    closePage(); // this page
+    closePage(); // the login page under it
+    toast('Đã đổi mật khẩu và đăng nhập');
+  }
+
   const accountName = () => (user?.email || '').replace(USER_DOMAIN, '');
 
   function setAuthMode(mode) {
@@ -694,6 +775,9 @@ export function initSocial({ openPage, closePage, getProfile, getLastPosition, j
   ['feed-login', 'row-account', 'set-account'].forEach((id) => $(id).addEventListener('click', openAccount));
   $('row-logout').addEventListener('click', signOut);
   $('auth-form').addEventListener('submit', submitAuth);
+  $('auth-forgot').addEventListener('click', openReset);
+  $('reset-send-form').addEventListener('submit', sendResetCode);
+  $('reset-form').addEventListener('submit', saveNewPassword);
   $('auth-show').addEventListener('click', () => showPassword($('auth-pass').type === 'password'));
   $('auth-switch').addEventListener('click', () => {
     $('auth-msg').textContent = '';

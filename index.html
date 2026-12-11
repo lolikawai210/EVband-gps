@@ -342,13 +342,30 @@
       <div class="auth-logo num">EV<b>BAND</b></div>
       <label class="field"><span>Tên đăng nhập hoặc Gmail</span><input id="auth-email" type="text" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" required /></label>
       <label class="field"><span>Mật khẩu</span><input id="auth-pass" type="password" minlength="6" autocomplete="current-password" autocapitalize="none" autocorrect="off" spellcheck="false" required /></label>
-      <button id="auth-show" class="link-btn" type="button">Hiện mật khẩu</button>
+      <div class="auth-links"><button id="auth-forgot" class="link-btn" type="button">Quên mật khẩu?</button><button id="auth-show" class="link-btn" type="button">Hiện mật khẩu</button></div>
       <p id="auth-msg" class="hint" role="alert"></p>
       <button id="auth-submit" class="btn dark" type="submit">Đăng nhập</button>
       <button id="auth-switch" class="btn" type="button">Chưa có tài khoản? Đăng ký</button>
-      <p class="hint center">Đăng ký bằng tên thì không lấy lại được mật khẩu, nhớ giữ kỹ nhé.</p>
+      <p class="hint center">Nên đăng ký bằng Gmail: quên mật khẩu thì lấy lại được bằng mã gửi về Gmail. Đăng ký bằng tên thì không.</p>
       <p class="hint center">Không đăng nhập vẫn dùng được đồng hồ, bản đồ và bộ đàm. Khi đăng nhập, tên, xe và tổng km của bạn sẽ hiện với người dùng khác.</p>
     </form>
+  </section>
+
+  <!-- PAGE: RESET PASSWORD -->
+  <section id="page-reset" class="page" aria-label="Quên mật khẩu">
+    <header class="page-head"><button class="icon-btn" data-close-page type="button" aria-label="Quay lại"><svg class="ico" aria-hidden="true"><use href="#i-back"/></svg></button><h2>Quên mật khẩu</h2><i></i></header>
+    <div class="stack pad">
+      <form id="reset-send-form" class="stack auth-form">
+        <label class="field"><span>Gmail đã đăng ký</span><input id="reset-email" type="email" autocomplete="email" autocapitalize="none" required /></label>
+        <button id="reset-send" class="btn dark" type="submit">Gửi mã</button>
+      </form>
+      <p id="reset-msg" class="hint" role="alert"></p>
+      <form id="reset-form" class="stack auth-form hidden">
+        <label class="field"><span>Mã trong email</span><input id="reset-code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="12" required /></label>
+        <label class="field"><span>Mật khẩu mới (ít nhất 6 ký tự)</span><input id="reset-pass" type="text" minlength="6" autocomplete="new-password" autocapitalize="none" autocorrect="off" spellcheck="false" required /></label>
+        <button id="reset-save" class="btn dark" type="submit">Đổi mật khẩu</button>
+      </form>
+    </div>
   </section>
 
   <!-- PAGE: FRIENDS -->
