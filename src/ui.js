@@ -1,4 +1,6 @@
-import { Capacitor } from '@capacitor/core';
+import { Capacitor, registerPlugin } from '@capacitor/core';
+
+const FileSaver = registerPlugin('FileSaver');
 
 /** Escape text before it is placed inside an HTML template string. */
 export function esc(value) {
@@ -28,8 +30,27 @@ export function toast(msg) {
   toastTimer = setTimeout(() => el.classList.remove('show'), 2800);
 }
 
-/** Hand a generated file to the user: share sheet when available, else download. */
+function toBase64(blob) {
+  return new Promise((ok, fail) => {
+    const reader = new FileReader();
+    reader.onload = () => ok(String(reader.result).split(',')[1]);
+    reader.onerror = () => fail(reader.error);
+    reader.readAsDataURL(blob);
+  });
+}
+
+/** Hand a generated file to the user: gallery or share sheet on phones, else download. */
 export async function deliverFile(blob, fileName, title) {
+  if (Capacitor.isNativePlatform()) {
+    try {
+      const { place } = await FileSaver.save({ name: fileName, type: blob.type, data: await toBase64(blob) });
+      if (place === 'gallery') toast('Đã lưu vào Thư viện ảnh, album EVband.');
+      else if (place === 'downloads') toast('Đã lưu vào thư mục Tải về > EVband.');
+    } catch {
+      toast('Chưa lưu được, kiểm tra bộ nhớ máy rồi thử lại nhé.');
+    }
+    return;
+  }
   const file = new File([blob], fileName, { type: blob.type });
   if (navigator.canShare && navigator.canShare({ files: [file] })) {
     try {
@@ -38,11 +59,6 @@ export async function deliverFile(blob, fileName, title) {
     } catch (err) {
       if (err?.name === 'AbortError') return;
     }
-  }
-  if (Capacitor.isNativePlatform()) {
-    // <a download> does nothing inside the Android / iOS WebView
-    toast('Bản app này chưa hỗ trợ xuất file trên máy của bạn.');
-    return;
   }
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');

@@ -1,5 +1,6 @@
 import UIKit
 import Capacitor
+import CoreLocation
 
 @UIApplicationMain
 class AppDelegate: UIResponder, UIApplicationDelegate {
@@ -7,7 +8,8 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
     var window: UIWindow?
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
-        // Override point for customization after application launch.
+        // Handlebar vibration counts as a shake: no "Undo Typing" alert while riding
+        application.applicationSupportsShakeToEdit = false
         return true
     }
 
@@ -66,9 +68,109 @@ class ScreenAwakePlugin: CAPPlugin, CAPBridgedPlugin {
     }
 }
 
+/// Continuous GPS for src/main.js. The stock Geolocation plugin ends its stream for
+/// good at the first lost signal; this one keeps going until told to stop.
+@objc(RideLocationPlugin)
+class RideLocationPlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManagerDelegate {
+    let identifier = "RideLocationPlugin"
+    let jsName = "RideLocation"
+    let pluginMethods: [CAPPluginMethod] = [
+        CAPPluginMethod(name: "start", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "stop", returnType: CAPPluginReturnPromise)
+    ]
+    private var manager: CLLocationManager?
+
+    @objc func start(_ call: CAPPluginCall) {
+        // Core Location reports to the thread that made the manager
+        DispatchQueue.main.async {
+            if self.manager == nil {
+                let m = CLLocationManager()
+                m.delegate = self
+                m.desiredAccuracy = kCLLocationAccuracyBestForNavigation
+                m.distanceFilter = kCLDistanceFilterNone
+                m.activityType = .automotiveNavigation
+                m.pausesLocationUpdatesAutomatically = false
+                self.manager = m
+            }
+            self.manager?.stopUpdatingLocation()
+            self.manager?.startUpdatingLocation()
+            call.resolve()
+        }
+    }
+
+    @objc func stop(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            self.manager?.stopUpdatingLocation()
+            call.resolve()
+        }
+    }
+
+    func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
+        for l in locations where l.horizontalAccuracy >= 0 && l.timestamp.timeIntervalSinceNow > -10 {
+            var coords: [String: Any] = [
+                "latitude": l.coordinate.latitude,
+                "longitude": l.coordinate.longitude,
+                "accuracy": l.horizontalAccuracy
+            ]
+            if l.verticalAccuracy > 0 { coords["altitude"] = l.altitude }
+            // Right after the signal returns the speed is a guess: leave it out
+            if l.speed >= 0 && l.speedAccuracy >= 0 && l.speedAccuracy <= 4 { coords["speed"] = l.speed }
+            notifyListeners("fix", data: [
+                "timestamp": l.timestamp.timeIntervalSince1970 * 1000,
+                "coords": coords
+            ])
+        }
+    }
+
+    func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
+        // "Location unknown" only means no signal yet; Core Location keeps trying
+        if (error as? CLError)?.code == .denied { notifyListeners("denied", data: [:]) }
+    }
+}
+
+/// Opens the share sheet, where the rider picks Save Image or another app.
+@objc(FileSaverPlugin)
+class FileSaverPlugin: CAPPlugin, CAPBridgedPlugin {
+    let identifier = "FileSaverPlugin"
+    let jsName = "FileSaver"
+    let pluginMethods: [CAPPluginMethod] = [
+        CAPPluginMethod(name: "save", returnType: CAPPluginReturnPromise)
+    ]
+
+    @objc func save(_ call: CAPPluginCall) {
+        guard let text = call.getString("data"), let bytes = Data(base64Encoded: text) else {
+            call.reject("No data")
+            return
+        }
+        // Only a plain file name, never a path
+        let name = ((call.getString("name") ?? "evband") as NSString).lastPathComponent
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(name)
+        do {
+            try bytes.write(to: url)
+        } catch {
+            call.reject("Could not save the file")
+            return
+        }
+        DispatchQueue.main.async {
+            guard let host = self.bridge?.viewController else {
+                call.reject("No screen")
+                return
+            }
+            let sheet = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+            // iPad shows it as a bubble that must point somewhere
+            sheet.popoverPresentationController?.sourceView = host.view
+            sheet.popoverPresentationController?.sourceRect = CGRect(x: host.view.bounds.midX, y: host.view.bounds.maxY - 80, width: 1, height: 1)
+            host.present(sheet, animated: true)
+            call.resolve(["place": "share"])
+        }
+    }
+}
+
 @objc(EVBridgeViewController)
 class EVBridgeViewController: CAPBridgeViewController {
     override func capacitorDidLoad() {
         bridge?.registerPluginInstance(ScreenAwakePlugin())
+        bridge?.registerPluginInstance(RideLocationPlugin())
+        bridge?.registerPluginInstance(FileSaverPlugin())
     }
 }

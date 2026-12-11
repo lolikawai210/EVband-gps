@@ -75,11 +75,27 @@ function buildAreaChartSvg(points, { key, color, unit, maxLabel, fromZero }) {
   `;
 }
 
+/** The ride without numbers that only GPS faults could have produced. */
+function cleanRide(ride) {
+  const top = Number(ride.maxSpeedKmh) || Infinity;
+  // Older versions timed runs across a lost signal: several targets reached at once
+  const jumped = ride.t400m && (ride.t400m === ride.t60 || ride.t400m === ride.t100);
+  return {
+    ...ride,
+    // A lone spike may sit in the samples; the ride's top speed never includes it
+    samples: (ride.samples || []).map((s) => (s.speed > top ? { ...s, speed: top } : s)),
+    t60: !jumped && top >= 60 ? ride.t60 : null,
+    t100: !jumped && top >= 100 && ride.t100 !== ride.t60 ? ride.t100 : null,
+    t400m: jumped ? null : ride.t400m
+  };
+}
+
 export function openTripSummary(ride, { getTileLayer, onExportGpx, onExportPng }) {
   const body = document.getElementById('summary-body');
   if (!body || !ride) return;
 
-  const samples = ride.samples || [];
+  ride = cleanRide(ride);
+  const samples = ride.samples;
   const startStr = new Date(ride.startedAt || ride.createdAt).toLocaleString('vi-VN');
   const score = ride.score ?? 95;
   const stars = Math.max(1, Math.min(5, Math.round(score / 20)));
@@ -194,7 +210,20 @@ export function openTripSummary(ride, { getTileLayer, onExportGpx, onExportPng }
     if (!mapEl) return;
 
     summaryMap = L.map(mapEl, { zoomControl: false, attributionControl: false }).setView([16.05, 108.2], 14);
-    L.tileLayer(getTileLayer().url, { maxZoom: 19, maxNativeZoom: getTileLayer().maxNativeZoom || 19 }).addTo(summaryMap);
+    const tiles = L.tileLayer(getTileLayer().url, { maxZoom: 19, maxNativeZoom: getTileLayer().maxNativeZoom || 19 });
+    // Opened with a weak connection: try again a few times instead of staying grey
+    let retries = 5;
+    let retryTimer = null;
+    const thisMap = summaryMap;
+    tiles.on('tileerror', () => {
+      if (retryTimer || retries <= 0) return;
+      retryTimer = setTimeout(() => {
+        retryTimer = null;
+        retries -= 1;
+        if (summaryMap === thisMap) tiles.redraw();
+      }, 4000);
+    });
+    tiles.addTo(summaryMap);
 
     const pts = samples.length >= 2
       ? samples.map((s) => [s.lat, s.lon, s.speed || 0])
@@ -229,6 +258,7 @@ export function openTripSummary(ride, { getTileLayer, onExportGpx, onExportPng }
  * Generate a clean MotoBand-style PNG summary card directly on HTML5 Canvas.
  */
 export function exportTripAsPng(ride) {
+  ride = cleanRide(ride);
   const canvas = document.createElement('canvas');
   canvas.width = 720;
   canvas.height = 960;

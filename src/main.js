@@ -25,6 +25,7 @@ import { randomCode } from './roomCrypto.js';
 import { createTeamMap } from './teamMap.js';
 
 const ScreenAwake = registerPlugin('ScreenAwake');
+const RideLocation = registerPlugin('RideLocation'); // iOS only
 
 const STORAGE_KEY = 'motoband_rides_v1';
 const PTT_PREFS_KEY = 'motoband_ptt_prefs_v1';
@@ -128,6 +129,7 @@ const state = {
   maxSpeedKmh: 0,
   distanceKm: 0,
   movingMs: 0,
+  lostMs: 0, // riding time with no GPS, not yet in movingMs
   lastTickTs: null,
   lastPoint: null,
   track: [],
@@ -223,6 +225,8 @@ let selectedPttMode = 'primary';
 let rankKey = 'distanceKm';
 const pageStack = [];
 let gpsToken = 0;
+let gpsStartedAt = 0;
+let lastSignalAt = 0;
 let estimateSpeed = createSpeedEstimator();
 let holdTopSpeed = createTopSpeed();
 let social = null;
@@ -292,6 +296,7 @@ initGearShop();
 setupNativeShell();
 refreshStatsAndHistory();
 setInterval(updateMovingClock, 500);
+setInterval(watchGps, 2000);
 teamMap = createTeamMap({
   mapEl: $('team-map'),
   listEl: $('team-list'),
@@ -426,6 +431,7 @@ function switchTab(tabId) {
 function openPage(id) {
   if (pageStack.includes(id)) return;
   pageStack.push(id);
+  document.activeElement?.blur?.(); // a keyboard left open would push the page down
   syncPages();
 }
 
@@ -685,6 +691,7 @@ function resetTelemetry() {
   state.distanceKm = 0;
   holdTopSpeed = createTopSpeed();
   state.movingMs = 0;
+  state.lostMs = 0;
   state.lastPoint = null;
   state.track = [];
   state.samples = [];
@@ -766,6 +773,7 @@ function syncShareUI() {
 
 async function startGps() {
   const token = ++gpsToken; // a newer start/stop invalidates this one
+  gpsStartedAt = Date.now();
   gpsText.textContent = '';
   gpsBadge.className = 'gps-pill';
   try {
@@ -777,6 +785,23 @@ async function startGps() {
         return;
       }
       if (perm.location !== 'granted') toast('Bật "Vị trí chính xác" trong quyền của EVband để đo tốc độ.');
+      if (Capacitor.getPlatform() === 'ios') {
+        const subs = [
+          await RideLocation.addListener('fix', (pos) => token === gpsToken && handlePosition(pos)),
+          await RideLocation.addListener('denied', () => token === gpsToken && gpsDenied())
+        ];
+        const clear = () => {
+          subs.forEach((s) => s.remove());
+          RideLocation.stop().catch(() => {});
+        };
+        if (token !== gpsToken) {
+          subs.forEach((s) => s.remove());
+          return;
+        }
+        state.clearWatch = clear;
+        await RideLocation.start();
+        return;
+      }
       // On Android the plugin uses `timeout` as the time between two fixes
       const android = Capacitor.getPlatform() === 'android';
       const id = await Geolocation.watchPosition(
@@ -824,9 +849,22 @@ function setGpsError(msg) {
   gpsText.textContent = msg;
 }
 
+/** Say so when fixes stop coming, and start the GPS again if they stay away. */
+function watchGps() {
+  if (state.source !== 'gps' || !state.clearWatch) return;
+  const now = Date.now();
+  const quiet = now - Math.max(lastSignalAt, gpsStartedAt);
+  if (quiet > 8000) setGpsError('Dò sóng');
+  if (quiet > 20000 && Capacitor.isNativePlatform()) {
+    stopLocationSource();
+    startGps();
+  }
+}
+
 function handlePosition(pos) {
   const { latitude, longitude, altitude, speed, accuracy } = pos.coords;
   const now = pos.timestamp || Date.now();
+  lastSignalAt = Date.now();
 
   if (typeof accuracy === 'number') {
     const acc = Math.round(accuracy);
@@ -856,15 +894,19 @@ function handlePosition(pos) {
   state.currentSpeedKmh = kmh;
 
   // Longitudinal G-force & harsh accel/brake detection
-  if (state.prevSpeedSample) {
-    const g = computeGForce(state.prevSpeedSample.kmh, kmh, now - state.prevSpeedSample.ts);
+  // Across a lost signal the change says nothing about how hard the bike pulled
+  const sinceLast = state.prevSpeedSample ? now - state.prevSpeedSample.ts : Infinity;
+  if (sinceLast > 3000) resetDragRun();
+  if (sinceLast <= 3000) {
+    const rawG = computeGForce(state.prevSpeedSample.kmh, kmh, now - state.prevSpeedSample.ts);
+    const g = Math.abs(rawG) < 1.2 ? rawG : 0; // beyond what tyres can do
     const absG = Math.abs(g);
-    if (absG > state.maxG && absG < 2.5) state.maxG = absG;
+    if (absG > state.maxG) state.maxG = absG;
     if (now - state.lastHarshTs > 3000) {
-      if (g > 0.35 && g < 2.5) {
+      if (g > 0.35) {
         state.harshAccel += 1;
         state.lastHarshTs = now;
-      } else if (g < -0.4 && g > -2.5) {
+      } else if (g < -0.4) {
         state.harshBrake += 1;
         state.lastHarshTs = now;
       }
@@ -891,10 +933,13 @@ function handlePosition(pos) {
         record = false; // the position jumped; the next fixes tell where the bike is
       } else if (implied < 250) { // a gap (tunnel) counts too
         state.distanceKm += deltaKm;
+        // Distance made up after a lost signal brings its time along
+        state.movingMs += state.lostMs;
         statDistanceEl.textContent = state.distanceKm.toFixed(2);
       }
     }
   }
+  state.lostMs = 0;
   if (record) {
     state.lastPoint = { lat: latitude, lon: longitude, ts: now };
     state.track.push([latitude, longitude]);
@@ -935,6 +980,7 @@ function updateMovingClock() {
       rideStateBadge.textContent = 'ĐANG CHẠY';
       rideStateBadge.className = 'ride-state riding';
     } else if (state.track.length > 0) {
+      if (now - state.lastFixTs > 6000) state.lostMs += dt;
       rideStateBadge.textContent = 'TỰ TẠM DỪNG';
       rideStateBadge.className = 'ride-state paused';
     }
@@ -950,6 +996,11 @@ function computeAvgSpeedKmh() {
 }
 
 // --- 0-60, 0-100 & 0-400m Drag Timer ---
+function resetDragRun() {
+  state.drag.armed = false;
+  state.drag.startedAt = null;
+}
+
 function updateDragTimer(kmh, now) {
   const d = state.drag;
   if (kmh < 2) {
@@ -962,22 +1013,29 @@ function updateDragTimer(kmh, now) {
     d.startedAt = now;
     d.startDistKm = state.distanceKm;
     d.done = {};
+    d.seen = {};
   }
 
   if (d.startedAt !== null) {
     const elapsed = Number(((now - d.startedAt) / 1000).toFixed(2));
     // Each run counts once per target; the best run of the ride is kept
-    const mark = (key, reached, el) => {
-      if (d.done[key] || !reached) return;
+    const mark = (key, at, el) => {
       d.done[key] = true;
-      if (d[key] === null || elapsed < d[key]) {
-        d[key] = elapsed;
-        el.textContent = `${elapsed.toFixed(2)}s`;
+      if (d[key] === null || at < d[key]) {
+        d[key] = at;
+        el.textContent = `${at.toFixed(2)}s`;
       }
     };
-    mark('t60', kmh >= 60, time060El);
-    mark('t100', kmh >= 100, time0100El);
-    mark('t400m', state.distanceKm - d.startDistKm >= 0.4, time0400El);
+    // A speed counts from the moment it is reached, once it has been held: not a GPS spike
+    const markSpeed = (key, target, el) => {
+      if (d.done[key]) return;
+      if (kmh < target) delete d.seen[key];
+      else if (d.seen[key] === undefined) d.seen[key] = elapsed;
+      else if (elapsed - d.seen[key] >= 1.5) mark(key, d.seen[key], el);
+    };
+    markSpeed('t60', 60, time060El);
+    markSpeed('t100', 100, time0100El);
+    if (!d.done.t400m && state.distanceKm - d.startDistKm >= 0.4) mark('t400m', elapsed, time0400El);
     if (d.done.t400m) d.armed = false;
   }
 }

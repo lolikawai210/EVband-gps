@@ -130,7 +130,7 @@ export function createSpeedEstimator() {
       kmh = fromPositions(accuracy || 0);
       gain = 15;
     }
-    if (dt > 0) kmh = Math.min(kmh, last + gain * dt);
+    if (dt > 0) kmh = Math.min(kmh, last + gain * Math.min(dt, 3));
     return (last = kmh);
   };
 }
